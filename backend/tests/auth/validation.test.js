@@ -1,18 +1,16 @@
-process.env.OTP_HASH_SECRET ||= 'test-only-otp-hash-secret-with-32-bytes';
-
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  hashOtp,
   hashToken,
-  isOtp,
   normalizeEmail,
   normalizeNigerianPhone,
   validateForgotPassword,
   validateLogin,
   validatePassword,
+  validatePendingPhoneVerification,
+  validatePhoneResend,
+  validatePhoneVerification,
   validatePasswordReset,
-  validatePhoneOtp,
   validateProfileUpdate,
   validateRegistration,
 } = require('../../src/auth/validation');
@@ -25,7 +23,7 @@ test('normalizes valid email and Nigerian phone values', () => {
   assert.equal(normalizeNigerianPhone('+14155552671'), null);
 });
 
-test('registration requires a valid name, email, phone, and password', () => {
+test('registration validates identity and password without client-side phone proof', () => {
   assert.deepEqual(validateRegistration({
     fullName: ' Ada Student ',
     email: 'ADA@example.edu',
@@ -55,53 +53,69 @@ test('registration requires a valid name, email, phone, and password', () => {
   assert.ok(validatePassword('x'.repeat(73)));
 });
 
-test('profile updates accept only name and Nigerian phone fields', () => {
+test('profile updates accept only name and a valid phone number', () => {
   assert.deepEqual(validateProfileUpdate({
     fullName: ' Ada Student ',
     phone: '08031234567',
   }), {
-    value: { fullName: 'Ada Student', phone: '+2348031234567' },
+    value: {
+      fullName: 'Ada Student',
+      phone: '+2348031234567',
+    },
+  });
+  assert.deepEqual(validateProfileUpdate({ phone: '08031234567' }), {
+    value: { phone: '+2348031234567' },
   });
   assert.ok(validateProfileUpdate({ role: 'admin' }).error);
   assert.ok(validateProfileUpdate({}).error);
 });
 
-test('OTP and password reset payloads are validated', () => {
-  assert.equal(isOtp('012345'), true);
-  assert.equal(isOtp('12345'), false);
-  assert.deepEqual(validatePhoneOtp({
+test('phone verification requires a six-digit OTP and valid Nigerian number', () => {
+  assert.deepEqual(validatePhoneVerification({
     phone: '08031234567',
-    code: '012345',
+    code: '123456',
   }), {
-    value: { phone: '+2348031234567', code: '012345' },
+    value: {
+      phone: '+2348031234567',
+      code: '123456',
+    },
   });
-  assert.ok(validateForgotPassword({ email: 'bad' }).error);
+  assert.ok(validatePhoneVerification({ phone: '08031234567', code: '12' }).error);
+  assert.deepEqual(validatePhoneResend({ phone: '08031234567' }), {
+    value: { phone: '+2348031234567' },
+  });
+  assert.ok(validatePhoneResend({ phone: 'not-a-phone' }).error);
+  assert.deepEqual(validatePendingPhoneVerification({ code: '654321' }), {
+    value: { code: '654321' },
+  });
+  assert.ok(validatePendingPhoneVerification({ code: '12345a' }).error);
+});
+
+test('password reset and forgot-password payloads validate expected fields', () => {
   assert.deepEqual(validateForgotPassword({ email: ' ADA@example.edu ' }), {
     value: { email: 'ada@example.edu' },
   });
-  assert.ok(validatePasswordReset({
-    email: 'ada@example.edu',
-    code: 'bad',
-    newPassword: 'new-password',
-  }).error);
+  assert.ok(validateForgotPassword({ email: 'not-an-email' }).error);
   assert.deepEqual(validatePasswordReset({
-    email: 'ada@example.edu',
-    code: '012345',
+    email: 'ADA@example.edu',
+    code: '123456',
     newPassword: 'new-password',
   }), {
     value: {
       email: 'ada@example.edu',
-      code: '012345',
+      code: '123456',
       newPassword: 'new-password',
     },
   });
+  assert.ok(validatePasswordReset({
+    email: 'ada@example.edu',
+    code: '12345',
+    newPassword: 'new-password',
+  }).error);
 });
 
-test('OTP and token hashes are deterministic digests', () => {
+test('token hashes are deterministic digests', () => {
   assert.equal(hashToken('token'), hashToken('token'));
   assert.notEqual(hashToken('token'), hashToken('different'));
   assert.equal(hashToken('token').length, 64);
-  assert.equal(hashOtp('123456'), hashOtp('123456'));
-  assert.notEqual(hashOtp('123456'), hashOtp('654321'));
-  assert.notEqual(hashOtp('123456'), '123456');
 });

@@ -1,13 +1,9 @@
 const { pool } = require('../database/pool');
 
-async function createOrFindPending(client, {
-  fullName,
-  email,
-  phone,
-  passwordHash,
-}) {
+async function createOrFindPending(client, { fullName, email, phone, passwordHash }) {
   const inserted = await client.query(
-    `INSERT INTO users (full_name, email, phone, password_hash)
+    `INSERT INTO users
+       (full_name, email, phone, password_hash)
      VALUES ($1, $2, $3, $4)
      ON CONFLICT DO NOTHING
      RETURNING id, phone, phone_verified_at`,
@@ -26,8 +22,11 @@ async function createOrFindPending(client, {
   }
 
   const existing = await client.query(
-    'SELECT id, phone, phone_verified_at FROM users WHERE email = $1 FOR UPDATE',
-    [email],
+    `SELECT id, phone, phone_verified_at
+       FROM users
+      WHERE email = $1 AND phone = $2
+      FOR UPDATE`,
+    [email, phone],
   );
   return existing.rows[0] || null;
 }
@@ -41,30 +40,26 @@ async function findCredentialsByEmail(email) {
   return result.rows[0] || null;
 }
 
-async function findUserIdByPhone(client, phone) {
+async function findByPhoneForUpdate(client, phone) {
   const result = await client.query(
-    'SELECT id FROM users WHERE phone = $1',
-    [phone],
-  );
-  return result.rows[0]?.id || null;
-}
-
-async function findPasswordResetCandidate(email) {
-  const result = await pool.query(
     `SELECT id, phone, phone_verified_at
-       FROM users WHERE email = $1`,
-    [email],
+       FROM users
+      WHERE phone = $1
+      FOR UPDATE`,
+    [phone],
   );
   return result.rows[0] || null;
 }
 
-async function markPhoneVerified(client, userId, phone) {
-  await client.query(
-    `UPDATE users SET phone_verified_at = COALESCE(phone_verified_at, now()),
-                      updated_at = now()
-      WHERE id = $1 AND phone = $2`,
-    [userId, phone],
+async function findPasswordResetCandidateByEmail(client, email) {
+  const result = await client.query(
+    `SELECT id, phone, phone_verified_at
+       FROM users
+      WHERE email = $1 AND phone_verified_at IS NOT NULL
+      FOR UPDATE`,
+    [email],
   );
+  return result.rows[0] || null;
 }
 
 async function findAuthenticatedUser(sessionId, userId) {
@@ -113,9 +108,13 @@ async function updateFullName(client, userId, fullName) {
   return result.rows[0] || null;
 }
 
-async function setPendingPhone(client, userId, phone) {
+async function updateVerifiedPhone(client, userId, phone) {
   const result = await client.query(
-    `UPDATE users SET pending_phone = $2, updated_at = now()
+    `UPDATE users
+        SET phone = $2,
+            phone_verified_at = now(),
+            pending_phone = NULL,
+            updated_at = now()
       WHERE id = $1
       RETURNING id, full_name, email, phone, phone_verified_at, pending_phone`,
     [userId, phone],
@@ -123,15 +122,24 @@ async function setPendingPhone(client, userId, phone) {
   return result.rows[0] || null;
 }
 
-async function completePhoneChange(client, userId, phone) {
+async function setPendingPhone(client, userId, phone) {
   const result = await client.query(
     `UPDATE users
-        SET phone = pending_phone,
-            phone_verified_at = now(),
-            pending_phone = NULL,
-            updated_at = now()
-      WHERE id = $1 AND pending_phone = $2
+        SET pending_phone = $2, updated_at = now()
+      WHERE id = $1
       RETURNING id, full_name, email, phone, phone_verified_at, pending_phone`,
+    [userId, phone],
+  );
+  return result.rows[0] || null;
+}
+
+async function markPhoneVerified(client, userId, phone) {
+  const result = await client.query(
+    `UPDATE users
+        SET phone_verified_at = COALESCE(phone_verified_at, now()),
+            updated_at = now()
+      WHERE id = $1 AND phone = $2
+      RETURNING id, phone, phone_verified_at`,
     [userId, phone],
   );
   return result.rows[0] || null;
@@ -145,16 +153,16 @@ async function updatePassword(client, userId, passwordHash) {
 }
 
 module.exports = {
-  completePhoneChange,
   createOrFindPending,
   findAccountForUpdate,
   findAuthenticatedUser,
+  findByPhoneForUpdate,
+  markPhoneVerified,
   phoneIsInUse,
   findCredentialsByEmail,
-  findPasswordResetCandidate,
-  findUserIdByPhone,
-  markPhoneVerified,
+  findPasswordResetCandidateByEmail,
   setPendingPhone,
   updateFullName,
   updatePassword,
+  updateVerifiedPhone,
 };

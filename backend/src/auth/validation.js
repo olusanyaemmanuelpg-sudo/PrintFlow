@@ -1,6 +1,5 @@
 const crypto = require('node:crypto');
 const { parsePhoneNumberFromString } = require('libphonenumber-js/min');
-const { config } = require('../config');
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const OTP_PATTERN = /^\d{6}$/;
@@ -33,10 +32,6 @@ function validatePassword(value) {
   return null;
 }
 
-function isOtp(value) {
-  return typeof value === 'string' && OTP_PATTERN.test(value);
-}
-
 function validateRegistration(body) {
   const fullName =
     typeof body?.fullName === 'string' ? body.fullName.trim() : '';
@@ -60,6 +55,31 @@ function validateLogin(body) {
   if (!email) return { error: 'Enter a valid email address.' };
   if (passwordError) return { error: passwordError };
   return { value: { email, password: body.password } };
+}
+
+function isOtp(value) {
+  return typeof value === 'string' && OTP_PATTERN.test(value);
+}
+
+function validatePhoneVerification(body) {
+  const phone = normalizeNigerianPhone(body?.phone);
+  const code = body?.code;
+  if (!phone) return { error: 'Enter a valid Nigerian phone number.' };
+  if (!isOtp(code)) return { error: 'Enter the 6-digit verification code.' };
+  return { value: { phone, code } };
+}
+
+function validatePhoneResend(body) {
+  const phone = normalizeNigerianPhone(body?.phone);
+  if (!phone) return { error: 'Enter a valid Nigerian phone number.' };
+  return { value: { phone } };
+}
+
+function validatePendingPhoneVerification(body) {
+  if (!isOtp(body?.code)) {
+    return { error: 'Enter the 6-digit verification code.' };
+  }
+  return { value: { code: body.code } };
 }
 
 function validateProfileUpdate(body) {
@@ -91,13 +111,6 @@ function validateProfileUpdate(body) {
   return { value };
 }
 
-function validatePhoneOtp(body) {
-  const phone = normalizeNigerianPhone(body?.phone);
-  if (!phone) return { error: 'Enter a valid Nigerian phone number.' };
-  if (!isOtp(body?.code)) return { error: 'Enter the 6-digit code.' };
-  return { value: { phone, code: body.code } };
-}
-
 function validateForgotPassword(body) {
   const email = normalizeEmail(body?.email);
   if (!email) return { error: 'Enter a valid email address.' };
@@ -117,15 +130,7 @@ function hashToken(value) {
   return crypto.createHash('sha256').update(value).digest('hex');
 }
 
-function hashOtp(value) {
-  return crypto
-    .createHmac('sha256', config.otpHashSecret)
-    .update(value)
-    .digest('hex');
-}
-
 module.exports = {
-  hashOtp,
   hashToken,
   isOtp,
   normalizeEmail,
@@ -134,7 +139,9 @@ module.exports = {
   validateLogin,
   validatePassword,
   validatePasswordReset,
-  validatePhoneOtp,
+  validatePendingPhoneVerification,
+  validatePhoneResend,
+  validatePhoneVerification,
   validateProfileUpdate,
   validateRegistration,
 };
