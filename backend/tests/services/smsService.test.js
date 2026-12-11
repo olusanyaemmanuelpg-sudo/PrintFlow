@@ -1,5 +1,5 @@
 process.env.TERMII_API_KEY ||= 'test-api-key';
-process.env.TERMII_SENDER_ID ||= 'PrintFlow';
+process.env.TERMII_SENDER_ID ||= 'talert';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -24,7 +24,7 @@ test('sends OTP through Termii transactional DND channel', async (context) => {
   assert.deepEqual(JSON.parse(requestOptions.body), {
     api_key: 'test-api-key',
     to: '2348031234567',
-    from: 'PrintFlow',
+    from: 'talert',
     sms: 'Your PrintFlow verification code is 012345. It expires in 10 minutes.',
     type: 'plain',
     channel: 'dnd',

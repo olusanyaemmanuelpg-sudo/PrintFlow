@@ -21,10 +21,17 @@
 3. Run `npm run db:migrate`.
 4. Start the API with `npm run dev`; production uses `npm start`.
 
-SMS requires Termii credentials and an approved sender ID. Transactional OTP
-messages use Termii's DND route; the Termii account must have DND messaging
-enabled. Registration and password-reset requests return an explicit generic
-response; the API does not expose OTPs in development or production.
+SMS requires Termii credentials and a sender ID active for your account.
+`TERMII_SENDER_ID` supplies the sender name (`from`); `talert` is shown in
+Termii's API examples but is not guaranteed to be enabled for every account.
+Check the sender ID status in your Termii dashboard before using it.
+
+`TERMII_CHANNEL` is a separate setting from the sender ID. OTPs are
+transactional, so keep it set to `dnd` and ask Termii to activate DND messaging
+for the account. Do not switch OTPs to the `generic` channel, which Termii
+documents as promotional and unsuitable for verification codes. Registration
+and password-reset requests return an explicit generic response; the API does
+not expose OTPs in development or production.
 
 ## Authentication routes
 
