@@ -1,0 +1,160 @@
+const { pool } = require('../database/pool');
+
+async function createOrFindPending(client, {
+  fullName,
+  email,
+  phone,
+  passwordHash,
+}) {
+  const inserted = await client.query(
+    `INSERT INTO users (full_name, email, phone, password_hash)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT DO NOTHING
+     RETURNING id, phone, phone_verified_at`,
+    [fullName, email, phone, passwordHash],
+  );
+
+  if (inserted.rowCount) {
+    const user = inserted.rows[0];
+    await client.query(
+      `INSERT INTO user_roles (user_id, role_id)
+       SELECT $1, id FROM roles WHERE name = 'student'
+       ON CONFLICT DO NOTHING`,
+      [user.id],
+    );
+    return user;
+  }
+
+  const existing = await client.query(
+    'SELECT id, phone, phone_verified_at FROM users WHERE email = $1 FOR UPDATE',
+    [email],
+  );
+  return existing.rows[0] || null;
+}
+
+async function findCredentialsByEmail(email) {
+  const result = await pool.query(
+    `SELECT id, full_name, email, phone, password_hash, phone_verified_at
+       FROM users WHERE email = $1`,
+    [email],
+  );
+  return result.rows[0] || null;
+}
+
+async function findUserIdByPhone(client, phone) {
+  const result = await client.query(
+    'SELECT id FROM users WHERE phone = $1',
+    [phone],
+  );
+  return result.rows[0]?.id || null;
+}
+
+async function findPasswordResetCandidate(email) {
+  const result = await pool.query(
+    `SELECT id, phone, phone_verified_at
+       FROM users WHERE email = $1`,
+    [email],
+  );
+  return result.rows[0] || null;
+}
+
+async function markPhoneVerified(client, userId, phone) {
+  await client.query(
+    `UPDATE users SET phone_verified_at = COALESCE(phone_verified_at, now()),
+                      updated_at = now()
+      WHERE id = $1 AND phone = $2`,
+    [userId, phone],
+  );
+}
+
+async function findAuthenticatedUser(sessionId, userId) {
+  const result = await pool.query(
+    `SELECT u.id, u.full_name, u.email, u.phone, u.phone_verified_at,
+            u.pending_phone, u.created_at,
+            COALESCE(array_agg(r.name) FILTER (WHERE r.name IS NOT NULL), '{}') AS roles
+       FROM auth_sessions s
+       JOIN users u ON u.id = s.user_id
+       LEFT JOIN user_roles ur ON ur.user_id = u.id
+       LEFT JOIN roles r ON r.id = ur.role_id
+      WHERE s.id = $1 AND s.user_id = $2
+        AND s.revoked_at IS NULL AND s.expires_at > now()
+      GROUP BY u.id`,
+    [sessionId, userId],
+  );
+  return result.rows[0] || null;
+}
+
+async function findAccountForUpdate(client, userId) {
+  const result = await client.query(
+    `SELECT id, full_name, email, phone, phone_verified_at, pending_phone
+       FROM users WHERE id = $1 FOR UPDATE`,
+    [userId],
+  );
+  return result.rows[0] || null;
+}
+
+async function phoneIsInUse(client, phone, excludingUserId) {
+  const result = await client.query(
+    `SELECT 1 FROM users
+      WHERE id <> $2 AND (phone = $1 OR pending_phone = $1)
+      LIMIT 1`,
+    [phone, excludingUserId],
+  );
+  return result.rowCount > 0;
+}
+
+async function updateFullName(client, userId, fullName) {
+  const result = await client.query(
+    `UPDATE users SET full_name = $2, updated_at = now()
+      WHERE id = $1
+      RETURNING id, full_name, email, phone, phone_verified_at, pending_phone`,
+    [userId, fullName],
+  );
+  return result.rows[0] || null;
+}
+
+async function setPendingPhone(client, userId, phone) {
+  const result = await client.query(
+    `UPDATE users SET pending_phone = $2, updated_at = now()
+      WHERE id = $1
+      RETURNING id, full_name, email, phone, phone_verified_at, pending_phone`,
+    [userId, phone],
+  );
+  return result.rows[0] || null;
+}
+
+async function completePhoneChange(client, userId, phone) {
+  const result = await client.query(
+    `UPDATE users
+        SET phone = pending_phone,
+            phone_verified_at = now(),
+            pending_phone = NULL,
+            updated_at = now()
+      WHERE id = $1 AND pending_phone = $2
+      RETURNING id, full_name, email, phone, phone_verified_at, pending_phone`,
+    [userId, phone],
+  );
+  return result.rows[0] || null;
+}
+
+async function updatePassword(client, userId, passwordHash) {
+  await client.query(
+    'UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1',
+    [userId, passwordHash],
+  );
+}
+
+module.exports = {
+  completePhoneChange,
+  createOrFindPending,
+  findAccountForUpdate,
+  findAuthenticatedUser,
+  phoneIsInUse,
+  findCredentialsByEmail,
+  findPasswordResetCandidate,
+  findUserIdByPhone,
+  markPhoneVerified,
+  setPendingPhone,
+  updateFullName,
+  updatePassword,
+};

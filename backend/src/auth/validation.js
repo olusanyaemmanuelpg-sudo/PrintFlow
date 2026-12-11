@@ -1,7 +1,9 @@
 const crypto = require('node:crypto');
+const { parsePhoneNumberFromString } = require('libphonenumber-js/min');
+const { config } = require('../config');
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+const OTP_PATTERN = /^\d{6}$/;
 const BCRYPT_MAX_BYTES = 72;
 
 function normalizeEmail(value) {
@@ -9,8 +11,17 @@ function normalizeEmail(value) {
 
   const email = value.trim().toLowerCase();
   if (email.length > 254 || !EMAIL_PATTERN.test(email)) return null;
-
   return email;
+}
+
+function normalizeNigerianPhone(value) {
+  if (typeof value !== 'string') return null;
+
+  const phoneNumber = parsePhoneNumberFromString(value.trim(), 'NG');
+  if (!phoneNumber || !phoneNumber.isValid() || phoneNumber.country !== 'NG') {
+    return null;
+  }
+  return phoneNumber.number;
 }
 
 function validatePassword(value) {
@@ -19,23 +30,27 @@ function validatePassword(value) {
   if (Buffer.byteLength(value, 'utf8') > BCRYPT_MAX_BYTES) {
     return 'Password must be no more than 72 bytes.';
   }
-
   return null;
+}
+
+function isOtp(value) {
+  return typeof value === 'string' && OTP_PATTERN.test(value);
 }
 
 function validateRegistration(body) {
   const fullName =
     typeof body?.fullName === 'string' ? body.fullName.trim() : '';
   const email = normalizeEmail(body?.email);
+  const phone = normalizeNigerianPhone(body?.phone);
   const passwordError = validatePassword(body?.password);
 
   if (fullName.length < 2 || fullName.length > 120) {
     return { error: 'Full name must be between 2 and 120 characters.' };
   }
   if (!email) return { error: 'Enter a valid email address.' };
+  if (!phone) return { error: 'Enter a valid Nigerian phone number.' };
   if (passwordError) return { error: passwordError };
-
-  return { value: { fullName, email, password: body.password } };
+  return { value: { fullName, email, phone, password: body.password } };
 }
 
 function validateLogin(body) {
@@ -44,23 +59,82 @@ function validateLogin(body) {
 
   if (!email) return { error: 'Enter a valid email address.' };
   if (passwordError) return { error: passwordError };
-
   return { value: { email, password: body.password } };
 }
 
-function isVerificationToken(value) {
-  return typeof value === 'string' && TOKEN_PATTERN.test(value);
+function validateProfileUpdate(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { error: 'Provide profile fields to update.' };
+  }
+  const allowedFields = new Set(['fullName', 'phone']);
+  if (Object.keys(body).some((key) => !allowedFields.has(key))) {
+    return { error: 'Only fullName and phone can be updated.' };
+  }
+
+  const value = {};
+  if (Object.hasOwn(body, 'fullName')) {
+    const fullName =
+      typeof body.fullName === 'string' ? body.fullName.trim() : '';
+    if (fullName.length < 2 || fullName.length > 120) {
+      return { error: 'Full name must be between 2 and 120 characters.' };
+    }
+    value.fullName = fullName;
+  }
+  if (Object.hasOwn(body, 'phone')) {
+    const phone = normalizeNigerianPhone(body.phone);
+    if (!phone) return { error: 'Enter a valid Nigerian phone number.' };
+    value.phone = phone;
+  }
+  if (!Object.keys(value).length) {
+    return { error: 'Provide at least one profile field to update.' };
+  }
+  return { value };
+}
+
+function validatePhoneOtp(body) {
+  const phone = normalizeNigerianPhone(body?.phone);
+  if (!phone) return { error: 'Enter a valid Nigerian phone number.' };
+  if (!isOtp(body?.code)) return { error: 'Enter the 6-digit code.' };
+  return { value: { phone, code: body.code } };
+}
+
+function validateForgotPassword(body) {
+  const email = normalizeEmail(body?.email);
+  if (!email) return { error: 'Enter a valid email address.' };
+  return { value: { email } };
+}
+
+function validatePasswordReset(body) {
+  const email = normalizeEmail(body?.email);
+  const passwordError = validatePassword(body?.newPassword);
+  if (!email) return { error: 'Enter a valid email address.' };
+  if (!isOtp(body?.code)) return { error: 'Enter the 6-digit reset code.' };
+  if (passwordError) return { error: passwordError };
+  return { value: { email, code: body.code, newPassword: body.newPassword } };
 }
 
 function hashToken(value) {
   return crypto.createHash('sha256').update(value).digest('hex');
 }
 
+function hashOtp(value) {
+  return crypto
+    .createHmac('sha256', config.otpHashSecret)
+    .update(value)
+    .digest('hex');
+}
+
 module.exports = {
+  hashOtp,
   hashToken,
-  isVerificationToken,
+  isOtp,
   normalizeEmail,
+  normalizeNigerianPhone,
+  validateForgotPassword,
   validateLogin,
   validatePassword,
+  validatePasswordReset,
+  validatePhoneOtp,
+  validateProfileUpdate,
   validateRegistration,
 };

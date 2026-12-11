@@ -3,14 +3,17 @@ const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { pool } = require('../database/pool');
 const { config, getJwtAccessSecret } = require('../config');
-const { sendVerificationEmail } = require('../auth/email');
+const { sendOtp } = require('../services/smsService');
 const userModel = require('../models/userModel');
 const authSessionModel = require('../models/authSessionModel');
-const emailVerificationTokenModel = require('../models/emailVerificationTokenModel');
+const otpChallengeModel = require('../models/otpChallengeModel');
 const {
+  hashOtp,
   hashToken,
-  isVerificationToken,
+  validateForgotPassword,
   validateLogin,
+  validatePasswordReset,
+  validatePhoneOtp,
   validateRegistration,
 } = require('../auth/validation');
 
@@ -26,6 +29,16 @@ const dummyPasswordHash = bcrypt.hash(
 
 function createOpaqueToken() {
   return crypto.randomBytes(32).toString('base64url');
+}
+
+function createOtp() {
+  return String(crypto.randomInt(100_000, 1_000_000));
+}
+
+function matchesOtp(code, codeHash) {
+  const expected = Buffer.from(codeHash, 'hex');
+  const actual = Buffer.from(hashOtp(code), 'hex');
+  return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
 }
 
 function issueAccessToken(userId, sessionId) {
@@ -74,6 +87,32 @@ function getCookie(req, name) {
   }
 }
 
+function otpErrorResponse(res, error) {
+  if (error.code === 'OTP_RATE_LIMITED') {
+    return res.status(429).json({
+      error: { code: error.code, message: error.message },
+    });
+  }
+  if (error.code === 'SMS_NOT_CONFIGURED') {
+    return res.status(503).json({
+      error: {
+        code: error.code,
+        message: 'Phone verification is temporarily unavailable.',
+      },
+    });
+  }
+  if (error.code === 'SMS_DELIVERY_FAILED' || error.name === 'TimeoutError') {
+    console.error('SMS delivery failed:', error.code || error.name);
+    return res.status(502).json({
+      error: {
+        code: 'SMS_DELIVERY_FAILED',
+        message: 'Could not send the SMS code. Please try again later.',
+      },
+    });
+  }
+  return null;
+}
+
 async function register(req, res, next) {
   const validation = validateRegistration(req.body);
   if (validation.error) {
@@ -82,28 +121,32 @@ async function register(req, res, next) {
     });
   }
 
-  const { fullName, email, password } = validation.value;
+  const { fullName, email, phone, password } = validation.value;
 
   try {
     const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-    const token = createOpaqueToken();
+    const code = createOtp();
     const client = await pool.connect();
     let user;
+    let targetPhone;
 
     try {
       await client.query('BEGIN');
       user = await userModel.createOrFindPending(client, {
         fullName,
         email,
+        phone,
         passwordHash,
       });
 
-      if (user && !user.email_verified_at) {
-        await emailVerificationTokenModel.replacePendingForUser(
-          client,
-          user.id,
-          hashToken(token),
-        );
+      if (user && user.phone && !user.phone_verified_at) {
+        targetPhone = user.phone;
+        await otpChallengeModel.create(client, {
+          userId: user.id,
+          purpose: 'phone_verification',
+          phone: targetPhone,
+          codeHash: hashOtp(code),
+        });
       }
 
       await client.query('COMMIT');
@@ -114,78 +157,79 @@ async function register(req, res, next) {
       client.release();
     }
 
-    if (user && !user.email_verified_at) {
+    if (targetPhone) {
       try {
-        await sendVerificationEmail(email, token);
+        await sendOtp(targetPhone, code);
       } catch (error) {
-        if (error.code === 'EMAIL_NOT_CONFIGURED') {
-          return res.status(503).json({
-            error: {
-              code: 'EMAIL_DELIVERY_UNAVAILABLE',
-              message: 'Account verification email is not configured.',
-            },
-          });
-        }
-
-        console.error('Verification email delivery failed.');
-        return res.status(502).json({
-          error: {
-            code: 'EMAIL_DELIVERY_FAILED',
-            message: 'Could not send the verification email. Please try again.',
-          },
-        });
+        const response = otpErrorResponse(res, error);
+        if (response) return response;
+        return next(error);
       }
     }
 
     return res.status(202).json({
       message:
-        'If this address can be registered, verification instructions will be sent.',
+        'If this account can be registered, a verification code will be sent to its phone.',
     });
   } catch (error) {
+    const response = otpErrorResponse(res, error);
+    if (response) return response;
     return next(error);
   }
 }
 
-async function verifyEmail(req, res, next) {
-  const token = req.body?.token;
-  if (!isVerificationToken(token)) {
+async function verifyPhone(req, res, next) {
+  const validation = validatePhoneOtp(req.body);
+  if (validation.error) {
     return res.status(400).json({
       error: {
-        code: 'INVALID_VERIFICATION_TOKEN',
-        message: 'Verification link is invalid or expired.',
+        code: 'INVALID_VERIFICATION_CODE',
+        message: validation.error,
       },
     });
   }
 
+  const { phone, code } = validation.value;
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const verificationToken =
-      await emailVerificationTokenModel.findValidForUpdate(
-        client,
-        hashToken(token),
-      );
+    const userId = await userModel.findUserIdByPhone(client, phone);
+    const challenge = userId
+      ? await otpChallengeModel.findActiveForUpdate(client, {
+          userId,
+          purpose: 'phone_verification',
+          phone,
+        })
+      : null;
 
-    if (!verificationToken) {
+    if (!challenge) {
       await client.query('ROLLBACK');
       return res.status(400).json({
         error: {
-          code: 'INVALID_VERIFICATION_TOKEN',
-          message: 'Verification link is invalid or expired.',
+          code: 'INVALID_VERIFICATION_CODE',
+          message: 'The code is invalid or expired.',
         },
       });
     }
 
-    await emailVerificationTokenModel.markUsed(
-      client,
-      verificationToken.token_id,
-    );
-    await userModel.markEmailVerified(client, verificationToken.user_id);
+    if (!matchesOtp(code, challenge.code_hash)) {
+      await otpChallengeModel.incrementAttempts(client, challenge.id);
+      await client.query('COMMIT');
+      return res.status(400).json({
+        error: {
+          code: 'INVALID_VERIFICATION_CODE',
+          message: 'The code is invalid or expired.',
+        },
+      });
+    }
+
+    await otpChallengeModel.consume(client, challenge.id);
+    await userModel.markPhoneVerified(client, userId, phone);
     await client.query('COMMIT');
 
-    return res
-      .status(200)
-      .json({ message: 'Email verified. You can now sign in.' });
+    return res.status(200).json({
+      message: 'Phone verified. You can now sign in.',
+    });
   } catch (error) {
     await client.query('ROLLBACK');
     return next(error);
@@ -217,11 +261,11 @@ async function login(req, res, next) {
         },
       });
     }
-    if (!user.email_verified_at) {
+    if (!user.phone_verified_at) {
       return res.status(403).json({
         error: {
-          code: 'EMAIL_NOT_VERIFIED',
-          message: 'Verify your email before signing in.',
+          code: 'PHONE_NOT_VERIFIED',
+          message: 'Verify your phone number before signing in.',
         },
       });
     }
@@ -253,7 +297,12 @@ async function login(req, res, next) {
       token_type: 'Bearer',
       access_token: issueAccessToken(user.id, sessionId),
       expires_in: ACCESS_TOKEN_SECONDS,
-      user: { id: user.id, fullName: user.full_name, email: user.email },
+      user: {
+        id: user.id,
+        fullName: user.full_name,
+        email: user.email,
+        phone: user.phone,
+      },
     });
   } catch (error) {
     return next(error);
@@ -310,7 +359,7 @@ async function refresh(req, res, next) {
     const expired =
       new Date(row.token_expires_at) <= new Date() ||
       new Date(row.session_expires_at) <= new Date();
-    if (row.revoked_at || expired || !row.email_verified_at) {
+    if (row.revoked_at || expired || !row.phone_verified_at) {
       await client.query('ROLLBACK');
       clearRefreshCookie(res);
       return res.status(401).json({
@@ -357,4 +406,132 @@ async function logout(req, res, next) {
   }
 }
 
-module.exports = { login, logout, refresh, register, verifyEmail };
+async function forgotPassword(req, res, next) {
+  const validation = validateForgotPassword(req.body);
+  if (validation.error) {
+    return res.status(400).json({
+      error: { code: 'INVALID_EMAIL', message: validation.error },
+    });
+  }
+
+  try {
+    const user = await userModel.findPasswordResetCandidate(
+      validation.value.email,
+    );
+    if (user?.phone && user.phone_verified_at) {
+      const code = createOtp();
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await otpChallengeModel.create(client, {
+          userId: user.id,
+          purpose: 'password_reset',
+          phone: user.phone,
+          codeHash: hashOtp(code),
+        });
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK');
+        if (error.code !== 'OTP_RATE_LIMITED') throw error;
+        return res.status(202).json({
+          message:
+            'If an account matches that email, a password reset code will be sent to its verified phone.',
+        });
+      } finally {
+        client.release();
+      }
+
+      try {
+        await sendOtp(user.phone, code);
+      } catch (error) {
+        console.error('Password reset SMS delivery failed:', error.code || error.name);
+      }
+    }
+
+    return res.status(202).json({
+      message:
+        'If an account matches that email, a password reset code will be sent to its verified phone.',
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function resetPassword(req, res, next) {
+  const validation = validatePasswordReset(req.body);
+  if (validation.error) {
+    return res.status(400).json({
+      error: { code: 'INVALID_PASSWORD_RESET', message: validation.error },
+    });
+  }
+
+  const { email, code, newPassword } = validation.value;
+  try {
+    const user = await userModel.findPasswordResetCandidate(email);
+    if (!user?.phone || !user.phone_verified_at) {
+      return res.status(400).json({
+        error: {
+          code: 'INVALID_RESET_CODE',
+          message: 'The reset code is invalid or expired.',
+        },
+      });
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const challenge = await otpChallengeModel.findActiveForUpdate(client, {
+        userId: user.id,
+        purpose: 'password_reset',
+        phone: user.phone,
+      });
+      if (!challenge) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          error: {
+            code: 'INVALID_RESET_CODE',
+            message: 'The reset code is invalid or expired.',
+          },
+        });
+      }
+
+      if (!matchesOtp(code, challenge.code_hash)) {
+        await otpChallengeModel.incrementAttempts(client, challenge.id);
+        await client.query('COMMIT');
+        return res.status(400).json({
+          error: {
+            code: 'INVALID_RESET_CODE',
+            message: 'The reset code is invalid or expired.',
+          },
+        });
+      }
+
+      await otpChallengeModel.consume(client, challenge.id);
+      await userModel.updatePassword(client, user.id, passwordHash);
+      await authSessionModel.revokeAllForUserInTransaction(client, user.id);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    return res.status(200).json({
+      message: 'Password has been reset. Sign in with your new password.',
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+module.exports = {
+  forgotPassword,
+  login,
+  logout,
+  refresh,
+  register,
+  resetPassword,
+  verifyPhone,
+};
