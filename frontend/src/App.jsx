@@ -1,122 +1,245 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useEffect, useState } from 'react';
+import { Brand } from './pages/components.jsx';
+import Home from './pages/Home.jsx';
+import Order from './pages/Order.jsx';
+import Ticket from './pages/Ticket.jsx';
+import Vendor from './pages/Vendor.jsx';
+import Rider from './pages/Rider.jsx';
+import Login from './pages/Login.jsx';
+import Account from './pages/Account.jsx';
+import Apply from './pages/Apply.jsx';
+import StaffLogin from './pages/StaffLogin.jsx';
+import Admin from './pages/Admin.jsx';
+import { ForgotPassword, ResetPassword } from './pages/PasswordRecovery.jsx';
 
 function App() {
-  const [count, setCount] = useState(0)
-
+  const [route, setRoute] = useState((location.hash || '#home').slice(1)),
+    [paidSpecs, setPaidSpecs] = useState({
+      color: 1,
+      size: 'A4',
+      copies: 2,
+      bind: 'sp',
+      shop: 'moremi',
+      mode: 'del',
+      host: 'Angola Hall',
+      file: 'CSC 402 Seminar.pdf',
+    }),
+    [user, setUser] = useState(null),
+    [next, setNext] = useState(''),
+    [roles, setRoles] = useState({ rider: 'none', shop: 'none' }),
+    [shopName, setShopName] = useState(''),
+    [staff, setStaff] = useState(null),
+    [applications, setApplications] = useState([
+      {
+        id: 1,
+        type: 'shop',
+        name: 'Kings Digital Press',
+        where: 'Ile-Ife town side',
+        description: 'Shop application',
+        status: 'pending',
+        checks: [false, false],
+      },
+      {
+        id: 2,
+        type: 'rider',
+        name: 'Femi O.',
+        where: 'Angola Hall',
+        description: 'Rider application, on foot',
+        status: 'pending',
+        checks: [false, false],
+      },
+    ]);
+  useEffect(() => {
+    const update = () => {
+      let v = (location.hash || '#home').slice(1) || 'home';
+      const protectedRoutes = [
+        'order',
+        'ticket',
+        'account',
+        'rider',
+        'vendor',
+        'apply-rider',
+        'apply-shop',
+      ];
+      if (protectedRoutes.includes(v) && !user) {
+        setNext(v);
+        v = 'login';
+      }
+      if (v === 'rider' && roles.rider !== 'approved')
+        v = roles.rider === 'none' ? 'apply-rider' : 'account';
+      if (v === 'vendor' && roles.shop !== 'approved')
+        v = roles.shop === 'none' ? 'apply-shop' : 'account';
+      if (v === 'admin' && !staff) v = 'staff';
+      if (v === 'staff' && staff) v = 'admin';
+      if (
+        ![
+          'home',
+          'order',
+          'ticket',
+          'vendor',
+          'rider',
+          'login',
+          'forgot-password',
+          'reset-password',
+          'account',
+          'apply-rider',
+          'apply-shop',
+          'staff',
+          'admin',
+        ].includes(v)
+      )
+        v = 'home';
+      setRoute(v);
+      window.scrollTo(0, 0);
+    };
+    update();
+    window.addEventListener('hashchange', update);
+    return () => window.removeEventListener('hashchange', update);
+  }, [user, roles, staff]);
+  const signIn = (email, name) => {
+    const nm = name || email.split('@')[0] || 'Student';
+    setUser({ name: nm.charAt(0).toUpperCase() + nm.slice(1), email });
+    const target = next || 'home';
+    setNext('');
+    setRoute(target);
+    location.hash = target;
+  };
+  const submitApplication = (kind, name) => {
+    setRoles((r) => ({ ...r, [kind]: 'pending' }));
+    if (kind === 'shop') setShopName(name);
+    setApplications((q) => [
+      {
+        id: Date.now(),
+        type: kind,
+        name,
+        where: kind === 'shop' ? 'Near OAU campus' : 'Rider applicant',
+        description: kind === 'shop' ? 'Shop application' : 'Rider application',
+        status: 'pending',
+        checks: [false, false],
+      },
+      ...q,
+    ]);
+  };
+  useEffect(() => {
+    if (!staff) return;
+    setApplications((list) =>
+      list.map((q) => (q.status === 'pending' ? q : { ...q })),
+    );
+  }, [staff]);
+  useEffect(() => {
+    const id = setInterval(() => {}, 30000);
+    return () => clearInterval(id);
+  }, []);
+  const signOut = () => {
+    setUser(null);
+    location.hash = 'home';
+  };
+  const nav = [
+    ['home', '🏠', 'Home'],
+    ['order', '🖨️', 'Order'],
+    ['ticket', '🎫', 'Ticket'],
+  ];
   return (
     <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
+      <header className="top">
+        <div className="wrap">
+          <Brand />
+          <nav aria-label="Main">
+            {nav.map(([v, i, label]) => (
+              <a
+                key={v}
+                href={`#${v}`}
+                data-v={v}
+                className={route === v ? 'on' : ''}
+              >
+                <i>{i}</i>
+                {label}
+              </a>
+            ))}
+            {roles.shop === 'approved' && (
+              <a
+                href="#vendor"
+                data-v="vendor"
+                className={route === 'vendor' ? 'on' : ''}
+              >
+                <i>🏪</i>Shop
+              </a>
+            )}
+            {roles.rider === 'approved' && (
+              <a
+                href="#rider"
+                data-v="rider"
+                className={route === 'rider' ? 'on' : ''}
+              >
+                <i>🛵</i>Rider
+              </a>
+            )}
+            <a
+              href="#account"
+              data-v="account"
+              className={route === 'account' ? 'on' : ''}
+            >
+              <i>👤</i>
+              <span>{user ? 'Account' : 'Sign in'}</span>
+            </a>
+          </nav>
         </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
+      </header>
+      <main>
+        {route === 'home' && <Home />}
+        {route === 'order' && (
+          <Order
+            onPaid={(specs) => {
+              setPaidSpecs(specs);
+              location.hash = 'ticket';
+            }}
+          />
+        )}
+        {route === 'ticket' && <Ticket paidSpecs={paidSpecs} />}
+        {route === 'vendor' && <Vendor shopName={shopName} />}{' '}
+        {route === 'rider' && <Rider userName={user?.name?.split(' ')[0]} />}{' '}
+        {route === 'login' && <Login next={next} onSignIn={signIn} />}{' '}
+        {route === 'forgot-password' && <ForgotPassword />}
+        {route === 'reset-password' && <ResetPassword />}
+        {route === 'account' && user && (
+          <Account user={user} roles={roles} onSignOut={signOut} />
+        )}{' '}
+        {(route === 'apply-rider' || route === 'apply-shop') && (
+          <Apply
+            kind={route === 'apply-rider' ? 'rider' : 'shop'}
+            user={user || { name: 'Student' }}
+            roleStatus={roles[route === 'apply-rider' ? 'rider' : 'shop']}
+            onSubmit={submitApplication}
+          />
+        )}{' '}
+        {route === 'staff' && (
+          <StaffLogin
+            onSignedIn={(staffUser) => {
+              setStaff(staffUser);
+              location.hash = 'admin';
+            }}
+          />
+        )}{' '}
+        {route === 'admin' && staff && (
+          <Admin
+            staff={staff}
+            applications={applications}
+            setApplications={setApplications}
+            onDecision={(kind, status) =>
+              setRoles((r) => ({
+                ...r,
+                [kind]: status === 'approved' ? 'approved' : 'rejected',
+              }))
+            }
+            onSignOut={() => {
+              setStaff(null);
+              location.hash = 'staff';
+            }}
+          />
+        )}
+      </main>
     </>
-  )
+  );
 }
 
-export default App
+export default App;
