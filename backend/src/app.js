@@ -5,6 +5,9 @@ const { pool } = require('./database/pool');
 const { getClientOrigin } = require('./config');
 const authRoutes = require('./routes/authRoutes');
 const userRoutes = require('./routes/userRoutes');
+const shopRoutes = require('./routes/shopRoutes');
+const riderRoutes = require('./routes/riderRoutes');
+const uploadRoutes = require('./routes/uploadRoutes');
 
 const app = express();
 
@@ -40,6 +43,9 @@ app.get('/health', async (req, res, next) => {
 
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1', userRoutes);
+app.use('/api/v1', shopRoutes);
+app.use('/api/v1', riderRoutes);
+app.use('/api/v1', uploadRoutes);
 
 app.use((req, res) => {
   res.status(404).json({

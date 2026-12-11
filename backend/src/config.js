@@ -5,6 +5,13 @@ const config = Object.freeze({
   dbPoolMax: Number(process.env.DB_POOL_MAX || 10),
   jwtAccessSecret: process.env.JWT_ACCESS_SECRET,
   otpHashSecret: process.env.OTP_HASH_SECRET,
+  r2: Object.freeze({
+    accountId: process.env.R2_ACCOUNT_ID,
+    accessKeyId: process.env.R2_ACCESS_KEY_ID,
+    secretAccessKey: process.env.R2_SECRET_ACCESS_KEY,
+    bucket: process.env.R2_BUCKET,
+    publicBaseUrl: process.env.R2_PUBLIC_BASE_URL,
+  }),
   clientOrigin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
   clientOriginConfigured: Boolean(process.env.CLIENT_ORIGIN),
   termii: Object.freeze({
@@ -47,6 +54,17 @@ function assertConfig() {
 
   if (config.nodeEnv === 'production' && !config.clientOriginConfigured) {
     throw new Error('CLIENT_ORIGIN is required in production');
+  }
+  if (
+    config.nodeEnv === 'production' &&
+    (!config.r2.accountId ||
+      !config.r2.accessKeyId ||
+      !config.r2.secretAccessKey ||
+      !config.r2.bucket)
+  ) {
+    throw new Error(
+      'Production document storage requires R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, and R2_BUCKET',
+    );
   }
   if (
     config.nodeEnv === 'production' &&
