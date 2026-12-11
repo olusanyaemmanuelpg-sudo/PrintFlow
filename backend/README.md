@@ -16,7 +16,9 @@
 ## Local setup
 
 1. Copy `.env.example` to `.env`; set `DATABASE_URL`, a random 32-byte
-   `JWT_ACCESS_SECRET`, and your Message Central credentials.
+   `JWT_ACCESS_SECRET`, a base64-encoded 32-byte `DELIVERY_CODE_ENCRYPTION_KEY`,
+   and your Message Central credentials. Generate the encryption key with
+   `openssl rand -base64 32`.
 2. Create the PostgreSQL database named in `DATABASE_URL`.
 3. Run `npm run db:migrate`.
 4. Start the API with `npm run dev`; production uses `npm start`.
@@ -46,6 +48,7 @@ carrier or recipient number.
 - `GET /api/v1/me` — return the authenticated profile and roles.
 - `PATCH /api/v1/me` — update the name or request a phone-number change.
 - `POST /api/v1/me/phone/verify` — verify and activate a pending phone change using `code`.
+- `GET /api/v1/orders/:orderId` — return an order to its owner, including the active delivery code when applicable.
 
 Email and password remain the login credentials; the phone is used for
 verification and password recovery. Phone numbers are normalized to Nigerian

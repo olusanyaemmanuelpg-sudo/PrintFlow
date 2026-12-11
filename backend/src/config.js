@@ -4,6 +4,7 @@ const config = Object.freeze({
   databaseUrl: process.env.DATABASE_URL,
   dbPoolMax: Number(process.env.DB_POOL_MAX || 10),
   jwtAccessSecret: process.env.JWT_ACCESS_SECRET,
+  deliveryCodeEncryptionKey: process.env.DELIVERY_CODE_ENCRYPTION_KEY,
   r2: Object.freeze({
     accountId: process.env.R2_ACCOUNT_ID,
     accessKeyId: process.env.R2_ACCESS_KEY_ID,
@@ -13,12 +14,6 @@ const config = Object.freeze({
   }),
   clientOrigin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
   clientOriginConfigured: Boolean(process.env.CLIENT_ORIGIN),
-  termii: Object.freeze({
-    apiKey: process.env.TERMII_API_KEY,
-    senderId: process.env.TERMII_SENDER_ID,
-    baseUrl: process.env.TERMII_BASE_URL || 'https://api.ng.termii.com',
-    channel: process.env.TERMII_CHANNEL || 'dnd',
-  }),
   messageCentral: Object.freeze({
     authToken:
       process.env.MESSAGE_CENTRAL_AUTH_TOKEN ||
@@ -37,6 +32,17 @@ function getJwtAccessSecret() {
   return config.jwtAccessSecret;
 }
 
+function getDeliveryCodeEncryptionKey() {
+  const encoded = config.deliveryCodeEncryptionKey || '';
+  const key = Buffer.from(encoded, 'base64');
+  if (key.length !== 32 || key.toString('base64') !== encoded) {
+    throw new Error(
+      'DELIVERY_CODE_ENCRYPTION_KEY must be a base64-encoded 32-byte key',
+    );
+  }
+  return key;
+}
+
 function getClientOrigin() {
   return config.clientOrigin;
 }
@@ -47,6 +53,7 @@ function assertConfig() {
   }
 
   getJwtAccessSecret();
+  getDeliveryCodeEncryptionKey();
 
   if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) {
     throw new Error('PORT must be an integer between 1 and 65535');
@@ -80,6 +87,7 @@ function assertConfig() {
 module.exports = {
   assertConfig,
   config,
+  getDeliveryCodeEncryptionKey,
   getClientOrigin,
   getJwtAccessSecret,
 };

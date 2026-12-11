@@ -2,6 +2,7 @@ const crypto = require('node:crypto');
 const { Router } = require('express');
 const { authenticate } = require('../middleware/authenticate');
 const { pool } = require('../database/pool');
+const { encryptDeliveryCode } = require('../services/deliveryCodeEncryption');
 
 const router = Router();
 
@@ -48,16 +49,18 @@ router.post('/delivery-jobs/:jobId/claim', authenticate, requireRider, async (re
 
     const code = String(crypto.randomInt(100000, 1000000));
     const codeHash = crypto.createHash('sha256').update(code).digest('hex');
+    const codeCiphertext = encryptDeliveryCode(code);
     const result = await client.query(
       `UPDATE delivery_jobs
        SET status = 'claimed', rider_user_id = $2,
            claim_idempotency_key = $3, claimed_at = now(),
            delivery_code_hash = $4,
+           delivery_code_ciphertext = $5,
            delivery_code_expires_at = now() + interval '24 hours',
            failed_attempt_count = 0, version = version + 1
        WHERE id = $1 AND status = 'offered' AND rider_user_id IS NULL
        RETURNING id, status, claimed_at`,
-      [req.params.jobId, req.authUser.id, key, codeHash],
+      [req.params.jobId, req.authUser.id, key, codeHash, codeCiphertext],
     );
     await client.query('COMMIT');
     if (!result.rows[0]) {
@@ -151,11 +154,19 @@ router.post('/delivery-jobs/:jobId/complete', authenticate, requireRider, requir
       [req.params.jobId, req.authUser.id],
     );
     const row = job.rows[0];
-    if (!row || row.status === 'completed') {
+    if (
+      !row ||
+      !['claimed', 'picked_up', 'delivering'].includes(row.status)
+    ) {
       await client.query('ROLLBACK');
       return res.status(409).json({ error: { code: 'JOB_NOT_ACTIVE', message: 'This delivery is not active.' } });
     }
-    if (row.failed_attempt_count >= 5 || new Date(row.delivery_code_expires_at) <= new Date()) {
+    if (
+      !row.delivery_code_hash ||
+      !row.delivery_code_expires_at ||
+      row.failed_attempt_count >= 5 ||
+      new Date(row.delivery_code_expires_at) <= new Date()
+    ) {
       await client.query('ROLLBACK');
       return res.status(423).json({ error: { code: 'DELIVERY_CODE_LOCKED', message: 'Delivery code verification is locked or expired.' } });
     }
@@ -173,7 +184,8 @@ router.post('/delivery-jobs/:jobId/complete', authenticate, requireRider, requir
     await client.query(
       `UPDATE delivery_jobs
        SET status = 'completed', completed_at = now(),
-           delivery_code_hash = NULL, delivery_code_expires_at = NULL,
+           delivery_code_hash = NULL, delivery_code_ciphertext = NULL,
+           delivery_code_expires_at = NULL,
            version = version + 1
        WHERE id = $1`,
       [req.params.jobId],
