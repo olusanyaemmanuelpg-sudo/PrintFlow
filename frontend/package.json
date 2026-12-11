@@ -1,5 +1,6 @@
 {
-  "name": "print-flow",
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "printflow-oau-react",
   "private": true,
   "version": "0.0.0",
   "type": "module",
