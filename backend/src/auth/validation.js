@@ -14,13 +14,19 @@ function normalizeEmail(value) {
 }
 
 function normalizeNigerianPhone(value) {
-  if (typeof value !== 'string') return null;
+  if (typeof value !== 'string' || !/^\d{11}$/.test(value)) return null;
 
-  const phoneNumber = parsePhoneNumberFromString(value.trim(), 'NG');
+  const phoneNumber = parsePhoneNumberFromString(value, 'NG');
   if (!phoneNumber || !phoneNumber.isValid() || phoneNumber.country !== 'NG') {
     return null;
   }
   return phoneNumber.number;
+}
+
+function normalizeMatricNumber(value) {
+  return typeof value === 'string' && /^[A-Z]{3}\/[0-9]{4}\/[0-9]{3}$/.test(value)
+    ? value
+    : null;
 }
 
 function validatePassword(value) {
@@ -37,15 +43,21 @@ function validateRegistration(body) {
     typeof body?.fullName === 'string' ? body.fullName.trim() : '';
   const email = normalizeEmail(body?.email);
   const phone = normalizeNigerianPhone(body?.phone);
+  const matricNumber = normalizeMatricNumber(body?.matricNumber);
   const passwordError = validatePassword(body?.password);
 
   if (fullName.length < 2 || fullName.length > 120) {
     return { error: 'Full name must be between 2 and 120 characters.' };
   }
   if (!email) return { error: 'Enter a valid email address.' };
-  if (!phone) return { error: 'Enter a valid Nigerian phone number.' };
+  if (!phone) return { error: 'Enter an 11-digit Nigerian phone number.' };
+  if (!matricNumber) {
+    return { error: 'Matric number must match the format ABC/2023/110.' };
+  }
   if (passwordError) return { error: passwordError };
-  return { value: { fullName, email, phone, password: body.password } };
+  return {
+    value: { fullName, email, phone, matricNumber, password: body.password },
+  };
 }
 
 function validateLogin(body) {
@@ -64,14 +76,14 @@ function isOtp(value) {
 function validatePhoneVerification(body) {
   const phone = normalizeNigerianPhone(body?.phone);
   const code = body?.code;
-  if (!phone) return { error: 'Enter a valid Nigerian phone number.' };
+  if (!phone) return { error: 'Enter an 11-digit Nigerian phone number.' };
   if (!isOtp(code)) return { error: 'Enter the 6-digit verification code.' };
   return { value: { phone, code } };
 }
 
 function validatePhoneResend(body) {
   const phone = normalizeNigerianPhone(body?.phone);
-  if (!phone) return { error: 'Enter a valid Nigerian phone number.' };
+  if (!phone) return { error: 'Enter an 11-digit Nigerian phone number.' };
   return { value: { phone } };
 }
 
@@ -102,7 +114,7 @@ function validateProfileUpdate(body) {
   }
   if (Object.hasOwn(body, 'phone')) {
     const phone = normalizeNigerianPhone(body.phone);
-    if (!phone) return { error: 'Enter a valid Nigerian phone number.' };
+    if (!phone) return { error: 'Enter an 11-digit Nigerian phone number.' };
     value.phone = phone;
   }
   if (!Object.keys(value).length) {
@@ -134,6 +146,7 @@ module.exports = {
   hashToken,
   isOtp,
   normalizeEmail,
+  normalizeMatricNumber,
   normalizeNigerianPhone,
   validateForgotPassword,
   validateLogin,

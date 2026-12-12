@@ -95,7 +95,7 @@ async function register(req, res, next) {
     });
   }
 
-  const { fullName, email, phone, password } = validation.value;
+  const { fullName, email, phone, matricNumber, password } = validation.value;
 
   try {
     const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
@@ -109,6 +109,7 @@ async function register(req, res, next) {
         fullName,
         email,
         phone,
+        matricNumber,
         passwordHash,
       });
       if (user && !user.phone_verified_at) {

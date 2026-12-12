@@ -1,5 +1,9 @@
 
+import { useState } from 'react';
+
 export function Account({ user, roles, onSignOut }) {
+  const [error, setError] = useState('');
+  const [signingOut, setSigningOut] = useState(false);
   const st = {
     none: 'Not applied',
     pending: 'Under review',
@@ -47,7 +51,7 @@ export function Account({ user, roles, onSignOut }) {
       </div>
     );
   };
-  const initials = user.name
+  const initials = user.fullName
     .split(' ')
     .map((w) => w.charAt(0))
     .join('')
@@ -65,10 +69,20 @@ export function Account({ user, roles, onSignOut }) {
               >
                 <span className="av2">{initials}</span>
                 <div>
-                  <b>{user.name}</b>
+                  <b>{user.fullName}</b>
                   <div className="mute" style={{ fontSize: '14px' }}>
                     {user.email}
                   </div>
+                  {user.phone && (
+                    <div className="mute" style={{ fontSize: '14px' }}>
+                      {user.phone}
+                    </div>
+                  )}
+                  {user.matricNumber && (
+                    <div className="mute" style={{ fontSize: '14px' }}>
+                      {user.matricNumber}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -98,10 +112,26 @@ export function Account({ user, roles, onSignOut }) {
             <button
               className="btn ghost w"
               style={{ marginTop: '20px' }}
-              onClick={onSignOut}
+              disabled={signingOut}
+              onClick={async () => {
+                setError('');
+                setSigningOut(true);
+                try {
+                  await onSignOut();
+                } catch (signOutError) {
+                  setError(
+                    signOutError instanceof Error
+                      ? signOutError.message
+                      : 'Could not sign out. Please try again.',
+                  );
+                } finally {
+                  setSigningOut(false);
+                }
+              }}
             >
-              Sign out
+              {signingOut ? 'Signing out…' : 'Sign out'}
             </button>
+            {error && <p className="er" role="alert">{error}</p>}
           </div>
         </div>
       </div>

@@ -1,13 +1,16 @@
 const { pool } = require('../database/pool');
 
-async function createOrFindPending(client, { fullName, email, phone, passwordHash }) {
+async function createOrFindPending(
+  client,
+  { fullName, email, phone, matricNumber, passwordHash },
+) {
   const inserted = await client.query(
     `INSERT INTO users
-       (full_name, email, phone, password_hash)
-     VALUES ($1, $2, $3, $4)
+       (full_name, email, phone, matric_number, password_hash)
+     VALUES ($1, $2, $3, $4, $5)
      ON CONFLICT DO NOTHING
      RETURNING id, phone, phone_verified_at`,
-    [fullName, email, phone, passwordHash],
+    [fullName, email, phone, matricNumber, passwordHash],
   );
 
   if (inserted.rowCount) {
@@ -24,16 +27,17 @@ async function createOrFindPending(client, { fullName, email, phone, passwordHas
   const existing = await client.query(
     `SELECT id, phone, phone_verified_at
        FROM users
-      WHERE email = $1 AND phone = $2
+      WHERE email = $1 AND phone = $2 AND matric_number = $3
       FOR UPDATE`,
-    [email, phone],
+    [email, phone, matricNumber],
   );
   return existing.rows[0] || null;
 }
 
 async function findCredentialsByEmail(email) {
   const result = await pool.query(
-    `SELECT u.id, u.full_name, u.email, u.phone, u.password_hash,
+    `SELECT u.id, u.full_name, u.email, u.phone, u.matric_number,
+            u.password_hash,
             u.phone_verified_at,
             COALESCE(
               array_agg(r.name) FILTER (WHERE r.name IS NOT NULL),
@@ -73,7 +77,8 @@ async function findPasswordResetCandidateByEmail(client, email) {
 
 async function findAuthenticatedUser(sessionId, userId) {
   const result = await pool.query(
-    `SELECT u.id, u.full_name, u.email, u.phone, u.phone_verified_at,
+    `SELECT u.id, u.full_name, u.email, u.phone, u.matric_number,
+            u.phone_verified_at,
             u.pending_phone, u.created_at,
             COALESCE(array_agg(r.name) FILTER (WHERE r.name IS NOT NULL), '{}') AS roles
        FROM auth_sessions s
@@ -90,7 +95,8 @@ async function findAuthenticatedUser(sessionId, userId) {
 
 async function findAccountForUpdate(client, userId) {
   const result = await client.query(
-    `SELECT id, full_name, email, phone, phone_verified_at, pending_phone
+    `SELECT id, full_name, email, phone, matric_number, phone_verified_at,
+            pending_phone
        FROM users WHERE id = $1 FOR UPDATE`,
     [userId],
   );
@@ -111,7 +117,8 @@ async function updateFullName(client, userId, fullName) {
   const result = await client.query(
     `UPDATE users SET full_name = $2, updated_at = now()
       WHERE id = $1
-      RETURNING id, full_name, email, phone, phone_verified_at, pending_phone`,
+      RETURNING id, full_name, email, phone, matric_number, phone_verified_at,
+                pending_phone`,
     [userId, fullName],
   );
   return result.rows[0] || null;
@@ -125,7 +132,8 @@ async function updateVerifiedPhone(client, userId, phone) {
             pending_phone = NULL,
             updated_at = now()
       WHERE id = $1
-      RETURNING id, full_name, email, phone, phone_verified_at, pending_phone`,
+      RETURNING id, full_name, email, phone, matric_number, phone_verified_at,
+                pending_phone`,
     [userId, phone],
   );
   return result.rows[0] || null;
@@ -136,7 +144,8 @@ async function setPendingPhone(client, userId, phone) {
     `UPDATE users
         SET pending_phone = $2, updated_at = now()
       WHERE id = $1
-      RETURNING id, full_name, email, phone, phone_verified_at, pending_phone`,
+      RETURNING id, full_name, email, phone, matric_number, phone_verified_at,
+                pending_phone`,
     [userId, phone],
   );
   return result.rows[0] || null;

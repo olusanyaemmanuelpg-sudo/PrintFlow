@@ -20,6 +20,7 @@ function profileResponse(user, roles = []) {
     fullName: user.full_name,
     email: user.email,
     phone: user.phone,
+    matricNumber: user.matric_number,
     phoneVerifiedAt: user.phone_verified_at,
     pendingPhone: user.pending_phone,
     roles,

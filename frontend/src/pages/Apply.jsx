@@ -1,5 +1,8 @@
 
+import { useState } from 'react';
+
 export function Apply({ kind, user, roleStatus, onSubmit }) {
+  const [error, setError] = useState('');
   const rider = kind === 'rider';
   if (roleStatus === 'pending')
     return (
@@ -33,10 +36,14 @@ export function Apply({ kind, user, roleStatus, onSubmit }) {
     );
   const submit = (e) => {
     e.preventDefault();
+    if (!onSubmit) {
+      setError('Applications cannot be submitted yet because this service is not available.');
+      return;
+    }
     const fd = new FormData(e.currentTarget);
     onSubmit(
       rider ? 'rider' : 'shop',
-      rider ? `${user.name}` : fd.get('shopName') || 'Kings Digital Press',
+      rider ? `${user.fullName}` : fd.get('shopName') || 'Kings Digital Press',
     );
   };
   return (
@@ -57,7 +64,20 @@ export function Apply({ kind, user, roleStatus, onSubmit }) {
                 <>
                   <label>
                     Phone number
-                    <input type="tel" placeholder="080…" required />
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]{11}"
+                      maxLength={11}
+                      placeholder="080…"
+                      title="Enter exactly 11 digits."
+                      onInput={(event) => {
+                        event.currentTarget.value = event.currentTarget.value
+                          .replace(/\D/g, '')
+                          .slice(0, 11);
+                      }}
+                      required
+                    />
                   </label>
                   <label>
                     Hostel or area you stay in
@@ -115,7 +135,20 @@ export function Apply({ kind, user, roleStatus, onSubmit }) {
                   </label>
                   <label>
                     Shop phone
-                    <input type="tel" placeholder="080…" required />
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]{11}"
+                      maxLength={11}
+                      placeholder="080…"
+                      title="Enter exactly 11 digits."
+                      onInput={(event) => {
+                        event.currentTarget.value = event.currentTarget.value
+                          .replace(/\D/g, '')
+                          .slice(0, 11);
+                      }}
+                      required
+                    />
                   </label>
                   <label>
                     CAC or business number
@@ -147,10 +180,11 @@ export function Apply({ kind, user, roleStatus, onSubmit }) {
                 <input type="checkbox" required />
                 <span>
                   {rider
-                    ? 'I will only hand over documents against the student’s 4-digit code, and I agree to share my location during deliveries.'
+                    ? 'I will only hand over documents against the student’s six-digit code, and I agree to share my location during deliveries.'
                     : 'I confirm my details are correct and I will delete customers’ files after printing.'}
                 </span>
               </label>
+              {error && <p className="er" role="alert">{error}</p>}
               <button className="btn w">Submit application</button>
             </form>
           </div>

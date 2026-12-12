@@ -1,6 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
-  SHOPS,
   FEES,
   NAIRA,
   printPrice,
@@ -9,25 +8,129 @@ import {
   specText,
 } from './common.jsx';
 import { Seg, ShopList } from './components.jsx';
+import { apiRequest } from '../api.js';
 
-export function Order({ onPaid }) {
+export function Order() {
   const [specs, setSpecs] = useState({
       color: 1,
       size: 'A4',
       copies: 2,
       bind: 'sp',
-      shop: 'moremi',
+      shop: '',
       mode: 'del',
       host: 'Angola Hall',
-      file: 'CSC 402 Seminar.pdf',
+      file: 'Choose a document',
     }),
     [sheet, setSheet] = useState(false),
-    [status, setStatus] = useState('');
-  const shop = SHOPS.find((s) => s.id === specs.shop),
-    printing = printPrice(shop, specs),
-    binding = bindingPrice(shop, specs),
+    [shops, setShops] = useState([]),
+    [shopsLoading, setShopsLoading] = useState(true),
+    [shopsError, setShopsError] = useState(''),
+    [uploading, setUploading] = useState(false),
+    [uploadId, setUploadId] = useState(null),
+    [uploadError, setUploadError] = useState('');
+  const shop = shops.find((item) => item.id === specs.shop),
+    printing = shop ? printPrice(shop, specs) : 0,
+    binding = shop ? bindingPrice(shop, specs) : 0,
     delivery = deliveryFee(specs),
     amount = printing + binding + delivery;
+
+  useEffect(() => {
+    let active = true;
+    const loadShops = async () => {
+      try {
+        const result = await apiRequest('/shops', { auth: false });
+        const available = await Promise.all(
+          result.shops.map(async (item) => {
+            const priceResult = await apiRequest(
+              `/shops/${encodeURIComponent(item.id)}/prices`,
+              { auth: false },
+            );
+            const prices = priceResult.prices;
+            if (!prices || item.availability_status !== 'online') return null;
+            return {
+              id: item.id,
+              n: item.name,
+              l: item.address || 'Address not listed',
+              bw: Number(prices.black_white_per_page_kobo) / 100,
+              co: Number(prices.colour_per_page_kobo) / 100,
+              sp: Number(prices.spiral_per_copy_kobo) / 100,
+              hd: Number(prices.hardcover_per_copy_kobo) / 100,
+              r: item.rating_count
+                ? (Number(item.rating_sum) / Number(item.rating_count)).toFixed(1)
+                : '',
+            };
+          }),
+        );
+        if (active) {
+          const listedShops = available.filter(Boolean);
+          setShops(listedShops);
+          setSpecs((current) => ({
+            ...current,
+            shop: listedShops.some((item) => item.id === current.shop)
+              ? current.shop
+              : listedShops[0]?.id || '',
+          }));
+        }
+      } catch (requestError) {
+        if (active) {
+          setShopsError(
+            requestError instanceof Error
+              ? requestError.message
+              : 'Could not load print shops.',
+          );
+        }
+      } finally {
+        if (active) setShopsLoading(false);
+      }
+    };
+    loadShops();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const uploadDocument = async (file) => {
+    setUploadError('');
+    setUploadId(null);
+    setSpecs((current) => ({ ...current, file: file.name }));
+    setUploading(true);
+    try {
+      if (file.size > 25 * 1024 * 1024) {
+        throw new Error('Document must be 25 MB or smaller.');
+      }
+      const result = await apiRequest('/uploads', {
+        method: 'POST',
+        body: JSON.stringify({
+          filename: file.name,
+          content_type: file.type,
+          byte_size: file.size,
+        }),
+      });
+      const uploaded = await fetch(result.upload_url, {
+        method: 'PUT',
+        headers: { 'Content-Type': file.type },
+        body: file,
+      });
+      if (!uploaded.ok) throw new Error('The document could not be uploaded.');
+      await apiRequest(`/uploads/${encodeURIComponent(result.upload.id)}/complete`, {
+        method: 'POST',
+      });
+      setUploadId(result.upload.id);
+    } catch (requestError) {
+      setUploadError(
+        requestError instanceof Error
+          ? requestError.message
+          : 'The document could not be uploaded.',
+      );
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const openCheckout = () => {
+    setSheet(true);
+  };
+
   return (
     <section className="view on" id="v-order">
       <div className="pg">
@@ -43,26 +146,25 @@ export function Order({ onPaid }) {
                 <label className="drop">
                   <input
                     type="file"
-                    accept=".pdf,.doc,.docx"
+                    accept=".pdf,.docx,.jpg,.jpeg,.png"
                     onChange={(e) => {
-                      if (e.target.files[0])
-                        setSpecs((s) => ({
-                          ...s,
-                          file: e.target.files[0].name,
-                        }));
+                      if (e.target.files[0]) uploadDocument(e.target.files[0]);
                     }}
                   />
                   <div className="pdf">PDF</div>
                   <div>
-                    <b>{specs.file}</b>
+                    <b>{uploading ? 'Uploading…' : specs.file}</b>
                     <div className="mute" style={{ fontSize: '14px' }}>
-                      24 pages detected. Tap to choose a different file.
+                    {uploadId
+                      ? 'Document uploaded and awaiting malware scan.'
+                      : 'Tap to choose a document (PDF, DOCX, JPEG or PNG; up to 25 MB).'}
                     </div>
                   </div>
                 </label>
+                {uploadError && <p className="er" role="alert">{uploadError}</p>}
                 <p className="note">
-                  Only the shop you choose can see your file. It is deleted 24
-                  hours after collection.
+                Your file stays private to your account until the backend
+                completes its scan and applies its retention policy.
                 </p>
               </div>
               <div className="card">
@@ -160,9 +262,9 @@ export function Order({ onPaid }) {
                         ))}
                       </select>
                       <p className="note">
-                        Fee of {NAIRA(delivery)} is included in your Novac
-                        payment. Share your 4-digit code only when the documents
-                        reach you.
+                        Fee of {NAIRA(delivery)} is included in the estimate.
+                        Share your delivery code only when the documents reach
+                        you.
                       </p>
                     </div>
                   </div>
@@ -176,8 +278,16 @@ export function Order({ onPaid }) {
                   specs={specs}
                   selected={specs.shop}
                   actionable
+                  shops={shops}
                   onSelect={(id) => setSpecs((s) => ({ ...s, shop: id }))}
                 />
+                {shopsLoading && <p className="mute">Loading approved print shops…</p>}
+                {!shopsLoading && shopsError && (
+                  <p className="er" role="alert">{shopsError}</p>
+                )}
+                {!shopsLoading && !shopsError && !shops.length && (
+                  <p className="mute">No online print shops with current prices are available.</p>
+                )}
               </div>
             </div>
             <div className="pbar">
@@ -185,7 +295,7 @@ export function Order({ onPaid }) {
                 <small className="mute">Total</small>
                 <b>{NAIRA(amount)}</b>
               </div>
-              <button className="btn" onClick={() => setSheet(true)}>
+              <button className="btn" onClick={openCheckout}>
                 Pay with Novac
               </button>
             </div>
@@ -202,7 +312,7 @@ export function Order({ onPaid }) {
                 </div>
                 <div>
                   <dt>Shop</dt>
-                  <dd>{shop.n}</dd>
+                  <dd>{shop?.n || 'No shop selected'}</dd>
                 </div>
                 <div>
                   <dt>Printing</dt>
@@ -225,12 +335,12 @@ export function Order({ onPaid }) {
                 <span>Total</span>
                 <b>{NAIRA(amount)}</b>
               </div>
-              <button className="btn w" onClick={() => setSheet(true)}>
+              <button className="btn w" onClick={openCheckout}>
                 Pay with Novac
               </button>
               <p className="note">
-                You’ll get a QR ticket right after payment. The shop starts
-                printing only once payment is confirmed.
+                A QR ticket becomes available after an order is placed and
+                payment is confirmed. Online checkout is not yet available.
               </p>
             </aside>
           </div>
@@ -246,52 +356,22 @@ export function Order({ onPaid }) {
           <div className="card">
             <span className="nv-logo">Novac</span>
             <p className="mute" style={{ margin: '14px 0 4px' }}>
-              Pay {shop.n}
+              Checkout unavailable
             </p>
             <div style={{ font: "800 38px 'Bricolage Grotesque'" }}>
               {NAIRA(amount)}
             </div>
             <p className="note" style={{ margin: '6px 0 20px' }}>
-              Order PF-0187. Secure checkout is handled by Novac. This screen is
-              a design mock-up.
+              {uploadId
+                ? 'Your document upload is awaiting its malware scan. PrintFlow does not currently have an order or payment endpoint.'
+                : 'PrintFlow does not currently have an order or payment endpoint, so no payment has been started.'}
             </p>
-            {status === 'verifying' && (
-              <div className="ok">Verifying your payment with Novac…</div>
-            )}
-            {status === 'failed' && (
-              <div className="er">
-                Payment didn’t go through. You haven’t been charged. Try again.
-              </div>
-            )}
-            <button
-              className="btn w"
-              disabled={status === 'verifying'}
-              onClick={() => {
-                setStatus('verifying');
-                setTimeout(() => {
-                  setSheet(false);
-                  setStatus('');
-                  onPaid(specs);
-                }, 1300);
-              }}
-            >
-              Confirm payment
-            </button>
             <button
               className="btn ghost w"
               onClick={() => setSheet(false)}
-              style={{ marginTop: '10px' }}
+              style={{ marginTop: '16px' }}
             >
-              Cancel
-            </button>
-            <button
-              className="lnk"
-              onClick={() => {
-                setStatus('verifying');
-                setTimeout(() => setStatus('failed'), 1300);
-              }}
-            >
-              Demo: simulate a failed payment
+              Close
             </button>
           </div>
         </div>
