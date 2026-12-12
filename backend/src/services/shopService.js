@@ -1,0 +1,81 @@
+const { pool } = require('../database/pool');
+const shopModel = require('../models/shopModel');
+
+const SHOP_TRANSITIONS = {
+  accepted: ['placed', 'paid'],
+  printing: ['accepted'],
+  ready: ['printing'],
+  handed_to_rider: ['ready'],
+  collected: ['ready', 'handed_to_rider'],
+  cancelled: ['placed', 'paid', 'accepted'],
+};
+
+function isSupportedTransition(status) {
+  return Object.hasOwn(SHOP_TRANSITIONS, status);
+}
+
+async function updatePrices({ shopId, prices, userId }) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const version = await shopModel.findNextPriceVersion(client, shopId);
+    const insertedPrices = await shopModel.insertPrices(client, {
+      shopId,
+      version,
+      prices,
+      userId,
+    });
+    await client.query('COMMIT');
+    return insertedPrices;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function transitionOrder({ orderId, userId, nextStatus, reason }) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const order = await shopModel.findManagedOrderForUpdate(
+      client,
+      orderId,
+      userId,
+    );
+    if (!order) {
+      await client.query('ROLLBACK');
+      return { kind: 'forbidden' };
+    }
+    if (!SHOP_TRANSITIONS[nextStatus].includes(order.status)) {
+      await client.query('ROLLBACK');
+      return { kind: 'invalid_transition', currentStatus: order.status };
+    }
+    if (
+      ['accepted', 'printing'].includes(nextStatus) &&
+      order.payment_status !== 'paid'
+    ) {
+      await client.query('ROLLBACK');
+      return { kind: 'payment_required' };
+    }
+
+    await shopModel.updateOrderStatus(client, order.id, nextStatus);
+    await shopModel.insertOrderStatusEvent(client, {
+      orderId: order.id,
+      previousStatus: order.status,
+      newStatus: nextStatus,
+      userId,
+      reason,
+    });
+    await client.query('COMMIT');
+    return { kind: 'updated', order: { id: order.id, status: nextStatus } };
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+module.exports = { isSupportedTransition, transitionOrder, updatePrices };
