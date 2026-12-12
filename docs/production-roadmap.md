@@ -9,8 +9,9 @@ and data ownership, then marketplace transactions, and finally operational
 readiness.
 
 The current site is a UI prototype. Most state is in React memory; reloading
-the app loses it. Login, OTP, admin verification, checkout, payment, orders,
-prices, delivery codes, rider location, and application decisions are demos.
+the app loses it. Student login, OTP enrollment, admin verification, checkout,
+payment, orders, prices, rider UI/location display, and application decisions
+are demos. The backend now has staff TOTP and rider tracking APIs.
 Do not process real personal documents or payments until the relevant phases
 and launch gates below are complete.
 
@@ -22,21 +23,22 @@ security principles, see [Backend and Data Requirements](./backend-technical-req
 The repository currently contains React 19 and Vite 8 frontend code. It does
 not yet contain a production-ready marketplace service, object-storage
 integration, background worker, or payment integration. A separate Express
-backend now includes PostgreSQL migrations and the first auth/account APIs.
+backend now includes PostgreSQL migrations, authentication, and initial shop,
+rider, upload, and order lookup APIs.
 
 | Area | Existing implementation | Required next step |
 | --- | --- | --- |
 | Navigation and account state | Hash routes and React state; protected-route and role checks run in the browser. | Connect frontend state to backend sessions and `/api/v1/me`; enforce permissions server-side. |
-| Authentication | Backend supports email/password, phone OTP verification, SMS password reset, profile updates, access tokens, and refresh sessions. Frontend still uses demo sign-in and fixed OTP `1234`; staff MFA is fixed `123456`. | Integrate the frontend, configure Termii DND SMS for production, replace staff demo MFA, and verify security/integration behavior. |
+| Authentication | Backend supports email/password, phone OTP verification, SMS password reset, profile updates, access tokens, refresh sessions, and staff TOTP. Staff frontend login is connected; student sign-in and OTP remain demos. | Integrate student auth, configure production SMS, add MFA recovery and scoped staff permissions. |
 | Shop/order flow | Hard-coded shops/prices and browser-calculated totals. | Private upload, server quote, persisted order, payment evidence, and status history. |
 | Shop dashboard | Local sample queue, prices, online state, and status buttons. | Shop-scoped API, persisted prices/availability, and conditional transitions. |
-| Rider flow | Local offers, earnings, active job, static map, and demo code `4821`. | Approved rider API, atomic job claims, hashed code, location controls, and payouts. |
+| Rider flow | Backend now enforces rider-role approval, online eligibility, one active atomic claim, per-job location consent, rate-limited latest-point tracking, expiry, and a rider earnings/payout ledger. Frontend offers, earnings, code, and map remain demos. | Wire rider UI to APIs, render owner-only tracking on a real map, schedule location cleanup, and test PostgreSQL claim/payout races. |
 | Admin | Sample users/orders and browser-only application decisions. | Staff permissions, application state, audit events, paginated records, and server analytics. |
 | Ticket/support | Fixed order data and decorative QR; support choice is local. | Authorized real order payload, QR verification, live status, and support ticket records. |
 
 The `Novac` checkout copy is an interface mock, not a confirmed or integrated
 payment implementation. Selection of an NGN provider, including Novac, is a
-Phase 0 decision. Fixed frontend OTP/MFA, delivery-code, order-number, and QR
+Phase 0 decision. Fixed frontend OTP, delivery-code, order-number, and QR
 values must remain disabled from production use.
 
 ## Product requirement: PostgreSQL
@@ -58,13 +60,13 @@ React state.
 | --- | --- | --- |
 | Home | Sample shops/prices and links to ordering, applications, and staff login. | Public shop data, real prices/availability, accurate links and policies. |
 | Order | File picker, print options, shop comparison, summary, mock checkout. | Secure upload, server quote, persisted order, provider checkout, verified payment. |
-| Ticket | QR-like graphic, sample order number, progress, delivery code/map, report form. | Real ticket/order ID, authorized status, scannable ticket, protected single-use delivery code, real tracking, support record. |
+| Ticket | QR-like graphic, sample order number, progress, delivery code/map, report form. Backend exposes fresh tracking points only to the order owner. | Real ticket/order ID and session integration; render the tracking API on a real map, scannable ticket, and support record. |
 | Shop dashboard | Sample orders, local status buttons, local prices and online toggle. | Shop-scoped data, persisted prices/status, authorized order transitions and reporting. |
-| Rider app | Sample offers/job, local availability, demo delivery code and static map. | Approved rider identity, atomic job claim, assigned job, secure completion code, privacy-safe tracking and ledger-backed earnings. |
+| Rider app | Sample offers/job, local availability, demo delivery code and static map. Backend now supports availability, atomic claims, consented location, completion, and ledger APIs. | Connect the UI and browser geolocation to the backend; add map rendering and schedule `npm run db:cleanup-rider-locations` hourly. |
 | Sign in / account creation | Frontend accepts client-side identity; registration OTP is fixed/demo. Backend auth routes are available. | Connect UI to email/password endpoints and verify phone OTP by Termii SMS; remove demo sign-in and fixed codes. |
 | Forgot/reset password | Frontend is UI-only; backend has generic reset request and SMS OTP reset endpoints. | Connect forms, configure Termii, and test that reset codes are single-use and sessions are revoked. |
 | Account / applications | Local roles and application state. | Persistent role grants, application uploads, status history, server-side role checks. |
-| Staff login / admin review | Demo MFA code, sample applicants, local decisions. | Staff identity provisioning, MFA, permission scopes, audited decisions and protected document access. |
+| Staff login / admin review | Backend staff MFA login; sample applicants and local decisions. | Staff permission scopes, audited decisions and protected document access. |
 
 ## Implementation order
 
@@ -268,23 +270,26 @@ before printing.
 
 ### Phase 9 — Rider dispatch and delivery
 
-- Implement approved rider availability and eligible offer queries.
-- Implement atomic job claim with a conditional PostgreSQL update or row lock;
-  only one rider can claim a job.
-- Implement pickup, delivery location updates, and completion APIs restricted
-  to the assigned rider.
-- Generate random delivery verification codes; store hashes only, limit
-  attempts, expire them, and invalidate after successful completion.
-- Record rider payouts through ledger entries; do not trust earnings displayed
-  in React state.
-- Define location consent, frequency, visibility, retention, and deletion
-  rules. Do not collect location while a rider is offline or has no active job.
+- Implemented the rider-role approval gate, online availability, eligible offers,
+  single-active-delivery enforcement, and atomic claims with a PostgreSQL
+  concurrency test.
+- Implemented pickup, assigned-rider location updates, and completion. Location
+  sharing requires claim-time consent, can be revoked, is rate-limited to one
+  update per five seconds, exposes only fresh points to the order owner, and
+  deletes current points at completion or consent revocation.
+- Implemented delivery-code hashing, attempt limits, expiry, and invalidation
+  after successful completion.
+- Implemented ledger earnings and staff-recorded payouts after external
+  disbursement; this API does not move funds.
+- Schedule `npm run db:cleanup-rider-locations` at least hourly to remove
+  expired points from abandoned deliveries.
 - Replace local offer/earnings/map/demo-code behavior in [Rider.jsx](../src/Rider.jsx)
   and [Ticket.jsx](../src/Ticket.jsx).
 
 **Acceptance checks:** simultaneous claim tests yield one winner; wrong codes
 are rate-limited; another rider cannot complete a job; completed jobs cannot be
-claimed or paid twice; location stops after job completion.
+claimed or paid twice; location stops after job completion; map clients must
+consume the owner-only tracking endpoint and use a real map provider.
 
 ### Phase 10 — Ticket, tracking, reporting, and notifications
 

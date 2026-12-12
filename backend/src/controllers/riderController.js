@@ -3,8 +3,66 @@ const riderService = require('../services/riderService');
 
 async function listRiderOffers(req, res, next) {
   try {
-    const offers = await riderModel.listOffers();
+    const offers = await riderModel.listOffers(req.authUser.id);
     return res.json({ offers });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function getRiderAvailability(req, res, next) {
+  try {
+    const availability = await riderModel.getAvailability(req.authUser.id);
+    return res.json({ availability });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function getActiveRiderJob(req, res, next) {
+  try {
+    const deliveryJob = await riderModel.getActiveJob(
+      req.params.jobId,
+      req.authUser.id,
+    );
+    if (!deliveryJob) {
+      return res.status(404).json({
+        error: {
+          code: 'ACTIVE_JOB_NOT_FOUND',
+          message: 'No active delivery was found for this rider.',
+        },
+      });
+    }
+    return res.json({ delivery_job: deliveryJob });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function setRiderAvailability(req, res, next) {
+  if (typeof req.body?.online !== 'boolean') {
+    return res.status(400).json({
+      error: {
+        code: 'INVALID_AVAILABILITY',
+        message: 'The online field must be a boolean.',
+      },
+    });
+  }
+
+  try {
+    const result = await riderService.setAvailability(
+      req.authUser.id,
+      req.body.online,
+    );
+    if (result.kind === 'active_delivery') {
+      return res.status(409).json({
+        error: {
+          code: 'ACTIVE_DELIVERY',
+          message: 'Finish your active delivery before going offline.',
+        },
+      });
+    }
+    return res.json({ availability: result.availability });
   } catch (error) {
     return next(error);
   }
@@ -20,18 +78,43 @@ async function claimDeliveryJob(req, res, next) {
       },
     });
   }
+  if (req.body?.share_location !== true) {
+    return res.status(400).json({
+      error: {
+        code: 'LOCATION_CONSENT_REQUIRED',
+        message: 'Consent to share live location is required to accept a job.',
+      },
+    });
+  }
 
   try {
     const result = await riderService.claimDeliveryJob({
       jobId: req.params.jobId,
       riderId: req.authUser.id,
       idempotencyKey,
+      shareLocation: true,
     });
     if (result.kind === 'conflict') {
       return res.status(409).json({
         error: {
           code: 'JOB_CLAIM_CONFLICT',
           message: 'This job is no longer available.',
+        },
+      });
+    }
+    if (result.kind === 'offline') {
+      return res.status(409).json({
+        error: {
+          code: 'RIDER_OFFLINE',
+          message: 'Go online before accepting a delivery.',
+        },
+      });
+    }
+    if (result.kind === 'active_delivery') {
+      return res.status(409).json({
+        error: {
+          code: 'ACTIVE_DELIVERY',
+          message: 'Finish your active delivery before accepting another.',
         },
       });
     }
@@ -66,7 +149,9 @@ async function recordRiderLocation(req, res, next) {
     latitude < -90 ||
     latitude > 90 ||
     longitude < -180 ||
-    longitude > 180
+    longitude > 180 ||
+    (accuracy !== undefined &&
+      (!Number.isFinite(accuracy) || accuracy < 0 || accuracy > 10000))
   ) {
     return res.status(400).json({
       error: { code: 'INVALID_LOCATION', message: 'Invalid coordinates.' },
@@ -80,18 +165,63 @@ async function recordRiderLocation(req, res, next) {
       {
         latitude,
         longitude,
-        accuracy: Number.isFinite(accuracy) ? accuracy : null,
+        accuracy: accuracy ?? null,
       },
     );
-    if (!recorded) {
+    if (recorded.kind === 'rate_limited') {
+      res.set('Retry-After', '5');
+      return res.status(429).json({
+        error: {
+          code: 'LOCATION_RATE_LIMITED',
+          message: 'Wait before sending another location update.',
+        },
+      });
+    }
+    if (recorded.kind !== 'recorded') {
       return res.status(409).json({
         error: {
-          code: 'LOCATION_NOT_ALLOWED',
-          message: 'Location updates are not allowed for this job.',
+          code:
+            recorded.kind === 'not_consented'
+              ? 'LOCATION_CONSENT_REQUIRED'
+              : 'LOCATION_NOT_ALLOWED',
+          message:
+            recorded.kind === 'not_consented'
+              ? 'Location sharing consent is required.'
+              : 'Location updates are not allowed for this job.',
         },
       });
     }
     return res.status(201).json({ message: 'Location recorded.' });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function updateLocationConsent(req, res, next) {
+  if (typeof req.body?.share_location !== 'boolean') {
+    return res.status(400).json({
+      error: {
+        code: 'INVALID_LOCATION_CONSENT',
+        message: 'The share_location field must be a boolean.',
+      },
+    });
+  }
+
+  try {
+    const result = await riderService.updateLocationConsent(
+      req.params.jobId,
+      req.authUser.id,
+      req.body.share_location,
+    );
+    if (result.kind === 'inactive') {
+      return res.status(409).json({
+        error: {
+          code: 'JOB_NOT_ACTIVE',
+          message: 'Location sharing can only be changed during an active delivery.',
+        },
+      });
+    }
+    return res.json({ sharing: result.sharing });
   } catch (error) {
     return next(error);
   }
@@ -155,11 +285,76 @@ async function getRiderEarnings(req, res, next) {
   }
 }
 
+async function recordRiderPayout(req, res, next) {
+  const rawAmount = req.body?.amount_kobo;
+  const amountKobo =
+    Number.isSafeInteger(rawAmount) && rawAmount > 0
+      ? String(rawAmount)
+      : typeof rawAmount === 'string' && /^[1-9]\d{0,14}$/.test(rawAmount)
+        ? rawAmount
+        : null;
+  const reference = req.body?.reference;
+  if (
+    !amountKobo ||
+    typeof reference !== 'string' ||
+    !reference.trim() ||
+    reference.trim().length > 120
+  ) {
+    return res.status(400).json({
+      error: {
+        code: 'INVALID_PAYOUT',
+        message: 'A positive amount_kobo and payout reference are required.',
+      },
+    });
+  }
+
+  try {
+    const result = await riderService.recordPayout({
+      riderId: req.params.riderId,
+      staffId: req.authUser.id,
+      amountKobo,
+      reference: reference.trim(),
+    });
+    if (result.kind === 'rider_not_found') {
+      return res.status(404).json({
+        error: { code: 'RIDER_NOT_FOUND', message: 'Rider not found.' },
+      });
+    }
+    if (result.kind === 'insufficient_balance') {
+      return res.status(409).json({
+        error: {
+          code: 'INSUFFICIENT_RIDER_BALANCE',
+          message: 'Payout exceeds the rider’s available balance.',
+        },
+      });
+    }
+    if (result.kind === 'duplicate_reference') {
+      return res.status(409).json({
+        error: {
+          code: 'PAYOUT_REFERENCE_USED',
+          message: 'This payout reference has already been recorded.',
+        },
+      });
+    }
+    return res.status(201).json({
+      payout: result.payout,
+      balance_kobo: result.balanceKobo,
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
 module.exports = {
   claimDeliveryJob,
   completeDelivery,
+  getActiveRiderJob,
   getRiderEarnings,
+  getRiderAvailability,
   listRiderOffers,
   markJobPickedUp,
+  recordRiderPayout,
   recordRiderLocation,
+  setRiderAvailability,
+  updateLocationConsent,
 };

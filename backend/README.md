@@ -70,3 +70,32 @@ The refresh cookie is restricted to `/api/v1/auth` and requires requests from
 the configured `CLIENT_ORIGIN`. Provider credentials and provider error details
 are not returned to clients. The existing OTP migration is extended by a new
 forward-only migration; do not edit migrations already applied to a database.
+
+## Rider operations
+
+The `rider` role is the approval gate. Riders start offline and must set
+`PATCH /api/v1/riders/me/availability` to `{ "online": true }` before offers
+or claims are available. Accept a job with an `Idempotency-Key` header and
+`{ "share_location": true }`; this records explicit tracking consent. Only one
+active delivery can be assigned per rider.
+
+Post location points to
+`POST /api/v1/delivery-jobs/:jobId/location` no more often than every five
+seconds. The owner polls `GET /api/v1/orders/:orderId/tracking`; it returns only
+a fresh point and only to the authenticated order owner. Riders can revoke
+sharing with `PATCH /api/v1/delivery-jobs/:jobId/location-consent` and
+`{ "share_location": false }`. The service keeps one current point per job,
+expires it after 24 hours, and deletes it immediately on consent revocation or
+delivery completion. Schedule `npm run db:cleanup-rider-locations` at least
+hourly for expired data on abandoned jobs.
+
+Delivery completion credits the rider's immutable earnings ledger. Staff can
+record an external payout using `POST /api/v1/riders/:riderId/payouts` with
+`amount_kobo` and a unique payout `reference`; the endpoint records and
+reconciles an already-sent payout but does not transfer funds. Read the
+resulting balance and history summary from `GET /api/v1/riders/me/earnings`.
+
+Run the rider PostgreSQL race/privacy test after migrations with
+`RUN_POSTGRES_INTEGRATION=1 node --test tests/integration/riderPostgres.test.js`
+from this directory. The regular `npm test` run skips this database-dependent
+test.

@@ -7,6 +7,15 @@ function requireRider(req, res, next) {
   return next();
 }
 
+function requireStaff(req, res, next) {
+  if (!req.authUser.roles?.includes('staff')) {
+    return res.status(403).json({
+      error: { code: 'STAFF_REQUIRED', message: 'Staff access required.' },
+    });
+  }
+  return next();
+}
+
 async function requireAssignedJob(req, res, next) {
   const isAssigned = await riderModel.isJobAssigned(
     req.params.jobId,
@@ -18,4 +27,8 @@ async function requireAssignedJob(req, res, next) {
   return next();
 }
 
-module.exports = { requireRider, requireAssignedJob };
+module.exports = {
+  requireAssignedJob,
+  requireRider,
+  requireStaff,
+};

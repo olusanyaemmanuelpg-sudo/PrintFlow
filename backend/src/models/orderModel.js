@@ -1,3 +1,5 @@
+const { pool } = require('../database/pool');
+
 async function findOrderForUser(client, orderId, userId) {
   const result = await client.query(
     `SELECT id, order_number, status, payment_status, total_kobo,
@@ -38,8 +40,49 @@ async function updateDeliveryCode(
   );
 }
 
+async function findTrackingForOrder(orderId, ownerId) {
+  const result = await pool.query(
+    `SELECT o.id AS order_id, j.id AS delivery_job_id, j.status,
+            j.location_sharing_consent_at IS NOT NULL AS sharing,
+            l.latitude, l.longitude, l.accuracy, l.observed_at
+     FROM orders o
+     LEFT JOIN delivery_jobs j ON j.order_id = o.id
+     LEFT JOIN delivery_locations l ON l.job_id = j.id
+       AND l.expires_at > now()
+       AND l.observed_at > now() - interval '90 seconds'
+     WHERE o.id = $1 AND o.user_id = $2`,
+    [orderId, ownerId],
+  );
+  const row = result.rows[0];
+  if (!row) return null;
+  if (
+    !row.delivery_job_id ||
+    !['claimed', 'picked_up', 'delivering'].includes(row.status)
+  ) {
+    return { order_id: row.order_id, tracking: null };
+  }
+
+  return {
+    order_id: row.order_id,
+    tracking: {
+      status: row.status,
+      sharing: row.sharing,
+      location:
+        row.sharing && row.latitude !== null
+          ? {
+              latitude: row.latitude,
+              longitude: row.longitude,
+              accuracy: row.accuracy,
+              observed_at: row.observed_at,
+            }
+          : null,
+    },
+  };
+}
+
 module.exports = {
   findDeliveryJobForOrder,
   findOrderForUser,
+  findTrackingForOrder,
   updateDeliveryCode,
 };

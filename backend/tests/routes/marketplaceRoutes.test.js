@@ -49,6 +49,11 @@ test('exercises rider, shop, order, and upload endpoints and access checks', asy
   });
 
   context.mock.method(riderModel, 'listOffers', async () => [{ id: 'offer-1' }]);
+  context.mock.method(riderModel, 'getAvailability', async () => 'offline');
+  context.mock.method(riderModel, 'getActiveJob', async (jobId) => ({
+    id: jobId,
+    status: 'claimed',
+  }));
   context.mock.method(riderModel, 'isJobAssigned', async (jobId, userId) => (
     userId === riderId && jobId !== 'unassigned'
   ));
@@ -58,16 +63,45 @@ test('exercises rider, shop, order, and upload endpoints and access checks', asy
       : { id: jobId, status: 'picked_up', picked_up_at: 'now' }
   ));
   context.mock.method(riderModel, 'getEarnings', async () => ({
-    earnings_kobo: '5000',
+    balance_kobo: '5000',
+    earned_kobo: '5000',
+    paid_kobo: '0',
     completed_jobs: 1,
   }));
+  context.mock.method(riderService, 'setAvailability', async (_id, online) => (
+    online
+      ? { kind: 'updated', availability: 'online' }
+      : { kind: 'active_delivery' }
+  ));
   context.mock.method(riderService, 'claimDeliveryJob', async ({ jobId }) => (
     jobId === 'unavailable'
       ? { kind: 'conflict' }
+      : jobId === 'offline'
+        ? { kind: 'offline' }
+        : jobId === 'active'
+          ? { kind: 'active_delivery' }
       : { kind: 'claimed', deliveryJob: { id: jobId, status: 'claimed' } }
   ));
   context.mock.method(riderService, 'recordLocation', async (jobId) => (
-    jobId !== 'inactive'
+    jobId === 'throttled'
+      ? { kind: 'rate_limited' }
+      : jobId === 'inactive'
+        ? { kind: 'inactive' }
+        : { kind: 'recorded' }
+  ));
+  context.mock.method(riderService, 'updateLocationConsent', async (_jobId, _riderId, sharing) => (
+    ({ kind: 'updated', sharing })
+  ));
+  context.mock.method(riderService, 'recordPayout', async ({ reference }) => (
+    reference === 'duplicate'
+      ? { kind: 'duplicate_reference' }
+      : reference === 'insufficient'
+        ? { kind: 'insufficient_balance' }
+        : {
+            kind: 'recorded',
+            payout: { amount_kobo: '1000', payout_reference: reference },
+            balanceKobo: '4000',
+          }
   ));
   context.mock.method(riderService, 'completeDelivery', async (_jobId, _riderId, code) => {
     if (code === '111112') return { kind: 'inactive' };
@@ -111,6 +145,23 @@ test('exercises rider, shop, order, and upload endpoints and access checks', asy
   context.mock.method(orderService, 'getOrderForUser', async (orderId, userId) => (
     orderId === 'missing' ? null : { id: orderId, user_id: userId }
   ));
+  context.mock.method(orderService, 'getTrackingForOrder', async (orderId, userId) => (
+    orderId === 'tracking-order' && userId === studentId
+      ? {
+          order_id: orderId,
+          tracking: {
+            status: 'claimed',
+            sharing: true,
+            location: {
+              latitude: 6.4,
+              longitude: 3.4,
+              accuracy: 10,
+              observed_at: '2026-12-12T06:00:00.000Z',
+            },
+          },
+        }
+      : null
+  ));
   context.mock.method(uploadService, 'createUpload', async () => ({
     upload: { id: 'upload-1' },
     uploadUrl: 'https://storage.example/upload',
@@ -134,7 +185,10 @@ test('exercises rider, shop, order, and upload endpoints and access checks', asy
     headers = {},
   } = {}) {
     const requestHeaders = { ...headers };
-    if (userId) requestHeaders.authorization = `Bearer ${tokenFor(userId)}`;
+    if (userId) {
+      const claims = userId === staffId ? { amr: ['pwd', 'totp'] } : {};
+      requestHeaders.authorization = `Bearer ${tokenFor(userId, claims)}`;
+    }
     if (body !== undefined) requestHeaders['content-type'] = 'application/json';
     return fetch(`${baseUrl}${path}`, {
       method,
@@ -153,6 +207,28 @@ test('exercises rider, shop, order, and upload endpoints and access checks', asy
   response = await request('/rider/offers', { userId: missingSessionUserId });
   assert.equal(response.status, 401);
 
+  response = await request('/riders/me/availability', { userId: riderId });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { availability: 'offline' });
+  response = await request('/riders/me/availability', {
+    method: 'PATCH',
+    userId: riderId,
+    body: { online: 'yes' },
+  });
+  assert.equal(response.status, 400);
+  response = await request('/riders/me/availability', {
+    method: 'PATCH',
+    userId: riderId,
+    body: { online: true },
+  });
+  assert.equal(response.status, 200);
+  response = await request('/riders/me/availability', {
+    method: 'PATCH',
+    userId: riderId,
+    body: { online: false },
+  });
+  assert.equal(response.status, 409);
+
   response = await request('/delivery-jobs/job-1/claim', {
     method: 'POST',
     userId: riderId,
@@ -161,7 +237,14 @@ test('exercises rider, shop, order, and upload endpoints and access checks', asy
   response = await request('/delivery-jobs/job-1/claim', {
     method: 'POST',
     userId: riderId,
+    headers: { 'idempotency-key': 'claim-no-consent' },
+  });
+  assert.equal(response.status, 400);
+  response = await request('/delivery-jobs/job-1/claim', {
+    method: 'POST',
+    userId: riderId,
     headers: { 'idempotency-key': 'claim-1' },
+    body: { share_location: true },
   });
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
@@ -171,6 +254,21 @@ test('exercises rider, shop, order, and upload endpoints and access checks', asy
     method: 'POST',
     userId: riderId,
     headers: { 'idempotency-key': 'claim-2' },
+    body: { share_location: true },
+  });
+  assert.equal(response.status, 409);
+  response = await request('/delivery-jobs/offline/claim', {
+    method: 'POST',
+    userId: riderId,
+    headers: { 'idempotency-key': 'claim-3' },
+    body: { share_location: true },
+  });
+  assert.equal(response.status, 409);
+  response = await request('/delivery-jobs/active/claim', {
+    method: 'POST',
+    userId: riderId,
+    headers: { 'idempotency-key': 'claim-4' },
+    body: { share_location: true },
   });
   assert.equal(response.status, 409);
 
@@ -179,6 +277,9 @@ test('exercises rider, shop, order, and upload endpoints and access checks', asy
     userId: riderId,
   });
   assert.equal(response.status, 200);
+  response = await request('/delivery-jobs/job-1', { userId: riderId });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).delivery_job.id, 'job-1');
   response = await request('/delivery-jobs/invalid-state/pickup', {
     method: 'POST',
     userId: riderId,
@@ -196,10 +297,22 @@ test('exercises rider, shop, order, and upload endpoints and access checks', asy
     body: { latitude: 6.4, longitude: 3.4, accuracy: 10 },
   });
   assert.equal(response.status, 201);
+  response = await request('/delivery-jobs/throttled/location', {
+    method: 'POST',
+    userId: riderId,
+    body: { latitude: 6.4, longitude: 3.4 },
+  });
+  assert.equal(response.status, 429);
   response = await request('/delivery-jobs/job-1/location', {
     method: 'POST',
     userId: riderId,
     body: { latitude: 91, longitude: 3.4 },
+  });
+  assert.equal(response.status, 400);
+  response = await request('/delivery-jobs/job-1/location', {
+    method: 'POST',
+    userId: riderId,
+    body: { latitude: 6.4, longitude: 3.4, accuracy: -1 },
   });
   assert.equal(response.status, 400);
   response = await request('/delivery-jobs/inactive/location', {
@@ -208,6 +321,13 @@ test('exercises rider, shop, order, and upload endpoints and access checks', asy
     body: { latitude: 6.4, longitude: 3.4 },
   });
   assert.equal(response.status, 409);
+  response = await request('/delivery-jobs/job-1/location-consent', {
+    method: 'PATCH',
+    userId: riderId,
+    body: { share_location: false },
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { sharing: false });
 
   response = await request('/delivery-jobs/job-1/complete', {
     method: 'POST',
@@ -231,9 +351,35 @@ test('exercises rider, shop, order, and upload endpoints and access checks', asy
   response = await request('/riders/me/earnings', { userId: riderId });
   assert.equal(response.status, 200);
   assert.deepEqual((await response.json()).earnings, {
-    earnings_kobo: '5000',
+    balance_kobo: '5000',
+    earned_kobo: '5000',
+    paid_kobo: '0',
     completed_jobs: 1,
   });
+  response = await request(`/riders/${riderId}/payouts`, {
+    method: 'POST',
+    userId: staffId,
+    body: { amount_kobo: 1000, reference: 'bank-transfer-1' },
+  });
+  assert.equal(response.status, 201);
+  response = await request(`/riders/${riderId}/payouts`, {
+    method: 'POST',
+    userId: studentId,
+    body: { amount_kobo: 1000, reference: 'bank-transfer-2' },
+  });
+  assert.equal(response.status, 403);
+  response = await request(`/riders/${riderId}/payouts`, {
+    method: 'POST',
+    userId: staffId,
+    body: { amount_kobo: 1000, reference: 'insufficient' },
+  });
+  assert.equal(response.status, 409);
+  response = await request(`/riders/${riderId}/payouts`, {
+    method: 'POST',
+    userId: staffId,
+    body: { amount_kobo: 1000, reference: 'duplicate' },
+  });
+  assert.equal(response.status, 409);
 
   response = await request('/shops');
   assert.equal(response.status, 200);
@@ -327,6 +473,17 @@ test('exercises rider, shop, order, and upload endpoints and access checks', asy
 
   response = await request('/orders/order-1', { userId: studentId });
   assert.equal(response.status, 200);
+  response = await request('/orders/tracking-order/tracking', {
+    userId: studentId,
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  const tracking = await response.json();
+  assert.equal(tracking.tracking.location.latitude, 6.4);
+  response = await request('/orders/tracking-order/tracking', {
+    userId: riderId,
+  });
+  assert.equal(response.status, 404);
   response = await request('/orders/missing', { userId: studentId });
   assert.equal(response.status, 404);
   response = await request('/orders/order-1');

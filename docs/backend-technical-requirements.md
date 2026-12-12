@@ -24,13 +24,13 @@ and payment is not integrated. The available prototype routes cover:
 | --- | --- | --- |
 | `home` | Hard-coded shop names, prices, ratings, queues, fees, and navigation. | Approved public shop records and server-calculated shop comparisons. |
 | `order` | Browser file-name selection and client-side print/binding/delivery totals. | Private uploads, page metadata, immutable server quotes, order creation, and provider checkout. |
-| `ticket` | Fixed `PF-0187` ticket, decorative QR, fixed rider, static map, fixed delivery code `4821`, and local support report. | Authorized ticket payload, persisted order events, real rider assignment/tracking, support records, and QR validation. |
+| `ticket` | Fixed `PF-0187` ticket, decorative QR, fixed rider, static map, fixed delivery code `4821`, and local support report. | Authorized ticket payload, persisted order events, render the owner-only tracking API on a real map, support records, and QR validation. |
 | `vendor` | Local order queue, status stages, prices, delivery model, and online toggle. | Shop membership, persisted prices/availability, shop-scoped orders, and validated transitions. |
-| `rider` | Local availability, fixed offers/job, fixed earnings, static map, and demo code `4821`. | Approved rider identity, atomic dispatch claims, secure code hash, location consent/retention, and ledger earnings. |
-| `login` | Frontend accepts entered credentials and fixed registration OTP `1234`; backend email/password and phone-verification endpoints exist. | Connect frontend forms to the backend and remove demo sign-in and fixed OTP values. |
+| `rider` | Local availability, fixed offers/job, fixed earnings, static map, and demo code `4821`. | Replace the mock page with the rider APIs; rider role is the approval gate, and the backend enforces online status, exclusive claims, location consent/retention, and ledger accounting. |
+| `login` | Staff sign-in uses backend password + TOTP; student sign-in and fixed registration OTP `1234` remain frontend demos. | Connect student login/registration and phone verification to the backend. |
 | `forgot-password` / `reset-password` | Frontend remains UI-only; backend sends reset OTPs to verified phones and revokes sessions after reset. | Connect forms, configure Termii, and test the complete SMS reset flow. |
 | `apply-rider` / `apply-shop` | Browser-only application and role status. | Private evidence uploads, application history, staff review, and transactional role grants. |
-| `staff` / `admin` | Fixed MFA code `123456`, sample users/orders, and browser-only application changes. | Provisioned staff MFA, scoped permissions, server aggregates, protected records, and audit events. |
+| `staff` / `admin` | Staff sign-in uses backend MFA; sample users/orders and browser-only application changes remain. | Scoped permissions, server aggregates, protected records, and audit events. |
 | `account` | Browser-only user and role state; backend profile endpoints exist. | Connect profile and sign-out actions to `/api/v1/me` and the auth API; enforce permissions server-side. |
 
 The `Novac` label and checkout sheet in the frontend are a design prototype
@@ -212,11 +212,24 @@ update.
 | Method and path | Purpose |
 | --- | --- |
 | `GET /api/v1/rider/offers` | List eligible delivery offers for an approved, online rider. |
-| `POST /api/v1/delivery-jobs/{jobId}/claim` | Atomically claim a job; require an idempotency key. |
+| `GET /api/v1/riders/me/availability` | Return the authenticated rider's online/offline state. |
+| `PATCH /api/v1/riders/me/availability` | Set `{ "online": true|false }`; going offline is blocked while a delivery is active. |
+| `POST /api/v1/delivery-jobs/{jobId}/claim` | Atomically claim a job; require an idempotency key and `{ "share_location": true }` consent. |
+| `GET /api/v1/delivery-jobs/{jobId}` | Return route details only to the rider assigned to that active job. |
 | `POST /api/v1/delivery-jobs/{jobId}/pickup` | Confirm pickup by the assigned rider. |
-| `POST /api/v1/delivery-jobs/{jobId}/location` | Submit rate-limited location updates while the job is active. |
+| `PATCH /api/v1/delivery-jobs/{jobId}/location-consent` | Grant or revoke tracking consent during an active delivery; revocation deletes the current point. |
+| `POST /api/v1/delivery-jobs/{jobId}/location` | Submit one current point at most every five seconds; points expire after 24 hours and are deleted on completion. |
 | `POST /api/v1/delivery-jobs/{jobId}/complete` | Verify a single-use delivery code and complete delivery. |
-| `GET /api/v1/riders/me/earnings` | Return ledger-backed rider earnings and completed job counts. |
+| `GET /api/v1/orders/{orderId}/tracking` | Return a fresh point only to the order owner while the delivery is active and sharing is enabled. |
+| `GET /api/v1/riders/me/earnings` | Return ledger-backed earned, paid, available balance, and completed job counts. |
+| `POST /api/v1/riders/{riderId}/payouts` | Staff-only ledger record for a payout already sent externally; this endpoint does not transfer funds. |
+
+`rider` role assignment is the approval gate. Riders start offline and must
+explicitly go online before offers or claims are available. At most one active
+delivery can be assigned to a rider. The tracking endpoint exposes no rider
+identity and considers points older than 90 seconds stale. Schedule
+`npm run db:cleanup-rider-locations` at least hourly to physically delete
+expired points left by abandoned deliveries.
 
 Never return a delivery code in a rider offer or public endpoint. Store only a
 secure hash of the code, compare in constant time, limit attempts, expire it,

@@ -67,4 +67,11 @@ async function getOrderForUser(orderId, userId) {
   }
 }
 
-module.exports = { getOrderForUser };
+async function getTrackingForOrder(orderId, userId) {
+  return orderModel.findTrackingForOrder(orderId, userId);
+}
+
+module.exports = {
+  getOrderForUser,
+  getTrackingForOrder,
+};
