@@ -42,7 +42,9 @@ export function Login({ next, onSignIn }) {
         setCreateEmail(String(formData.get('email')));
         setPhone(registrationPhone);
         setStep('otp');
-        setMessage('A six-digit verification code was sent to your phone.');
+        setMessage(
+          'If your account needs phone verification, a code has been sent. If you already have a verified account, sign in instead.',
+        );
       } else if (step === 'otp') {
         await apiRequest('/auth/verify-phone', {
           method: 'POST',
@@ -141,7 +143,8 @@ export function Login({ next, onSignIn }) {
               {step === 'otp' && (
                 <>
                   <p className="mute" style={{ marginBottom: '12px' }}>
-                    Enter the six-digit verification code sent to {phone}.
+                    Enter the six-digit code if one arrived at {phone}. If your
+                    account is already verified, return to sign in instead.
                   </p>
                   <input
                     className="cin"
@@ -167,6 +170,19 @@ export function Login({ next, onSignIn }) {
                     disabled={submitting}
                   >
                     Resend verification code
+                  </button>
+                  <button
+                    className="lnk"
+                    type="button"
+                    onClick={() => {
+                      setStep('in');
+                      setCode('');
+                      setError('');
+                      setMessage('Sign in with your existing account.');
+                    }}
+                    disabled={submitting}
+                  >
+                    Back to sign in
                   </button>
                 </>
               )}
