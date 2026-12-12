@@ -1,9 +1,40 @@
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { apiRequest } from '../api.js';
 
 export function Account({ user, roles, onSignOut }) {
   const [error, setError] = useState('');
+  const [applicationStatuses, setApplicationStatuses] = useState({});
   const [signingOut, setSigningOut] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    apiRequest('/applications/me')
+      .then(({ applications }) => {
+        if (!active) return;
+        setApplicationStatuses(
+          Object.fromEntries(
+            applications.map((application) => [
+              application.application_type,
+              application.status,
+            ]),
+          ),
+        );
+      })
+      .catch((requestError) => {
+        if (active) {
+          setError(
+            requestError instanceof Error
+              ? requestError.message
+              : 'Could not load your application status.',
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const st = {
     none: 'Not applied',
     pending: 'Under review',
@@ -11,7 +42,10 @@ export function Account({ user, roles, onSignOut }) {
     rejected: 'Not approved',
   };
   const role = (key, title, desc, applyText) => {
-    const s = roles[key];
+    const s =
+      roles[key] === 'approved'
+        ? 'approved'
+        : applicationStatuses[key] || roles[key];
     return (
       <div className="card role">
         <div className="jh">
