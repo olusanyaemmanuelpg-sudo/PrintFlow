@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { NAIRA } from './common.jsx';
 import { DEMO_ORDERS, DEMO_USERS } from './demoAdminData.js';
+import { apiRequest } from '../api.js';
 
 const money = (value) => NAIRA(value);
 const dateLabel = (value, options = { month: 'short', day: 'numeric' }) =>
@@ -327,77 +328,172 @@ function UserDetails({ user, orders, onBack }) {
   );
 }
 
-function ApplicationsView({ applications, setApplications, staff, onDecision }) {
-  const decide = (item, status) => {
-    setApplications((list) =>
-      list.map((application) =>
-        application.id === item.id
-          ? { ...application, status, by: staff.name }
-          : application,
-      ),
-    );
-    onDecision(item.type, status);
+function ApplicationsView({ staff }) {
+  const [applications, setApplications] = useState([]);
+  const [filter, setFilter] = useState('pending');
+  const [reasons, setReasons] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const loadApplications = useCallback(async () => {
+    try {
+      const query = filter === 'all' ? '' : `?status=${filter}`;
+      const result = await apiRequest(`/admin/applications${query}`);
+      setApplications(result.applications);
+      setError('');
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Could not load applications.');
+    } finally {
+      setLoading(false);
+    }
+  }, [filter]);
+
+  useEffect(() => {
+    loadApplications();
+  }, [loadApplications]);
+
+  const decide = async (item, status) => {
+    setError('');
+    setNotice('');
+    setBusyId(item.id);
+    try {
+      await apiRequest(`/admin/applications/${encodeURIComponent(item.id)}/decision`, {
+        method: 'POST',
+        body: JSON.stringify({ status, reason: reasons[item.id] || '' }),
+      });
+      setNotice(`Application ${status}.`);
+      await loadApplications();
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Could not record this decision.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  const openEvidence = async (uploadId) => {
+    setError('');
+    try {
+      const result = await apiRequest(`/uploads/${encodeURIComponent(uploadId)}/download`);
+      window.open(result.download_url, '_blank', 'noopener,noreferrer');
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Could not open this evidence file.');
+    }
   };
 
   return (
     <div className="admin-applications">
+      <div className="row">
+        <label>
+          Application status
+          <select
+            value={filter}
+            onChange={(event) => {
+              setLoading(true);
+              setFilter(event.target.value);
+            }}
+          >
+            <option value="pending">Awaiting review</option>
+            <option value="approved">Approved</option>
+            <option value="rejected">Rejected</option>
+            <option value="all">All applications</option>
+          </select>
+        </label>
+        <button
+          className="btn ghost"
+          onClick={() => {
+            setLoading(true);
+            loadApplications();
+          }}
+          disabled={loading}
+        >
+          Refresh
+        </button>
+      </div>
+      {error && <p className="er" role="alert">{error}</p>}
+      {notice && <p className="ok" role="status">{notice}</p>}
+      {loading && <div className="card empty">Loading applications…</div>}
       {applications.map((application) => {
-        const checks = application.checks || [false, false];
-        const labels = application.type === 'shop'
-          ? ['Shop photo and business details checked', 'Address verified']
-          : ['Student ID matches the selfie', 'Phone number verified'];
+        const data = application.submitted_data || {};
+        const isRider = application.application_type === 'rider';
         return (
           <article className="card" key={application.id}>
             <div className="jh">
-              <b>{application.name}</b>
-              <span className={`tag${application.type === 'shop' ? ' f' : ''}`}>
-                {application.type === 'shop' ? 'Shop' : 'Rider'}
+              <b>{isRider ? application.full_name : data.shop_name || application.full_name}</b>
+              <span className={`tag${isRider ? '' : ' f'}`}>
+                {isRider ? 'Rider' : 'Shop'}
               </span>
             </div>
-            <p className="mute">{application.where}, {application.description}</p>
+            <p className="mute">
+              {application.full_name} · {application.email} · {data.area || data.address}
+              {data.delivery_method ? ` · ${data.delivery_method.replaceAll('_', ' ')}` : ''}
+            </p>
+            <p className="note">
+              Submitted {new Date(application.submitted_at).toLocaleString()} · Policy {application.policy_version}
+            </p>
+            <div className="row">
+              {(application.documents || []).map((document) => (
+                <button
+                  type="button"
+                  className="btn ghost"
+                  key={document.id}
+                  disabled={document.scan_status !== 'clean' || new Date(document.expires_at) <= new Date()}
+                  onClick={() => openEvidence(document.upload_id)}
+                >
+                  View {document.document_type.replaceAll('_', ' ')}
+                </button>
+              ))}
+            </div>
             {application.status === 'pending' ? (
               <>
-                <div className="chks">
-                  {labels.map((label, index) => (
-                    <label className="chk2" key={label}>
-                      <input
-                        type="checkbox"
-                        checked={Boolean(checks[index])}
-                        onChange={() => setApplications((list) =>
-                          list.map((item) => item.id === application.id
-                            ? { ...item, checks: checks.map((value, position) => position === index ? !value : value) }
-                            : item,
-                          ),
-                        )}
-                      />
-                      <span>{label}</span>
-                    </label>
-                  ))}
-                </div>
+                <label>
+                  Decision note (required when rejecting)
+                  <input
+                    value={reasons[application.id] || ''}
+                    maxLength={1000}
+                    onChange={(event) => setReasons((current) => ({
+                      ...current,
+                      [application.id]: event.target.value,
+                    }))}
+                  />
+                </label>
                 <div className="row admin-decision-actions">
-                  <button className="btn" disabled={!checks[0] || !checks[1]} onClick={() => decide(application, 'approved')}>Approve</button>
-                  <button className="btn ghost" onClick={() => decide(application, 'rejected')}>Reject</button>
+                  <button
+                    className="btn"
+                    disabled={busyId === application.id || (application.documents || []).some((document) => document.scan_status !== 'clean')}
+                    onClick={() => decide(application, 'approved')}
+                  >
+                    {busyId === application.id ? 'Saving…' : 'Approve'}
+                  </button>
+                  <button
+                    className="btn ghost"
+                    disabled={busyId === application.id || (reasons[application.id] || '').trim().length < 5}
+                    onClick={() => decide(application, 'rejected')}
+                  >
+                    Reject
+                  </button>
                 </div>
               </>
             ) : (
-              <span className="tag admin-app-status">
-                {application.status === 'approved' ? 'Approved' : 'Rejected'}
-                {application.by ? ` by ${application.by}` : ''}
-              </span>
+              <>
+                <span className="tag admin-app-status">
+                  {application.status === 'approved' ? 'Approved' : 'Rejected'}
+                </span>
+                {application.decision_reason && <p className="note">{application.decision_reason}</p>}
+              </>
             )}
           </article>
         );
       })}
-      {!applications.length && <div className="card empty">There are no applications to review.</div>}
+      {!loading && !applications.length && <div className="card empty">There are no matching applications.</div>}
+      <p className="note">Signed in as {staff.name}. Access to evidence and decisions is audited.</p>
     </div>
   );
 }
 
 export function Admin({
   staff,
-  applications,
-  setApplications,
-  onDecision,
   onSignOut,
   users = DEMO_USERS,
   orders = DEMO_ORDERS,
@@ -452,8 +548,8 @@ export function Admin({
               </div>
             </header>
             <div className="admin-demo-notice">
-              <strong>Prototype data</strong>
-              <span>Users, orders and analytics below are sample records stored in the frontend. Connect the API to view live company data.</span>
+              <strong>Partial prototype</strong>
+              <span>Application review is live. Users, orders and analytics below remain sample records.</span>
             </div>
             <div className="admin-tabs" role="tablist" aria-label="Admin dashboard sections">
               {tabs.map(([value, label]) => (
@@ -486,10 +582,7 @@ export function Admin({
               <OrdersView users={users} orders={orders} />
             ) : (
               <ApplicationsView
-                applications={applications}
-                setApplications={setApplications}
                 staff={staff}
-                onDecision={onDecision}
               />
             )}
           </div>

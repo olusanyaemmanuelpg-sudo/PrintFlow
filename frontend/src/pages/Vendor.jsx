@@ -1,213 +1,263 @@
-import { useState } from 'react'
-import { NAIRA } from './common.jsx'
+import { useCallback, useEffect, useState } from 'react';
+import { apiRequest } from '../api.js';
+import { NAIRA } from './common.jsx';
 
-export function Vendor({ shopName }) {
-  const initial = [
-    {
-      id: '0190',
-      f: 'Thesis ch1-3.pdf',
-      s: 'B&W, A4, ×3, hardcover',
-      a: 7800,
-      w: 'Tolu A.',
-      st: 0,
-      d: 'Moremi Hall',
-    },
-    {
-      id: '0189',
-      f: 'GST 112 Notes.pdf',
-      s: 'B&W, A4, ×1',
-      a: 480,
-      w: 'Chidi E.',
-      st: 0,
-    },
-    {
-      id: '0188',
-      f: 'Poster A3.pdf',
-      s: 'Colour, A3, ×2',
-      a: 1920,
-      w: 'Amaka O.',
-      st: 0,
-    },
-    {
-      id: '0187',
-      f: 'CSC 402 Seminar.pdf',
-      s: 'Colour, A4, ×2, spiral',
-      a: 6560,
-      w: 'You',
-      st: 1,
-      d: 'Angola Hall',
-    },
-    {
-      id: '0186',
-      f: 'Lab report.docx',
-      s: 'B&W, A4, ×2, spiral',
-      a: 1760,
-      w: 'Seun B.',
-      st: 1,
-      d: 'Fajuyi Hall',
-    },
-    {
-      id: '0185',
-      f: 'Project proposal.pdf',
-      s: 'Colour, A4, ×1',
-      a: 2880,
-      w: 'Bisi K.',
-      st: 2,
-    },
-  ];
-  const [orders, setOrders] = useState(initial),
-    [online, setOnline] = useState(false),
-    [deliveryType, setDeliveryType] = useState('own'),
-    [saved, setSaved] = useState(false);
-  const labels = ['New orders', 'Printing', 'Ready to hand over'],
-    buttons = ['Start printing', 'Mark as ready', 'Confirm pickup'];
-  const advance = (id) =>
-    setOrders((list) =>
-      list.flatMap((o) =>
-        o.id !== id ? [o] : o.st + 1 > 2 ? [] : [{ ...o, st: o.st + 1 }],
+const PRICE_FIELDS = [
+  ['black_white_per_page_kobo', 'Black & white / page'],
+  ['colour_per_page_kobo', 'Colour / page'],
+  ['spiral_per_copy_kobo', 'Spiral binding / copy'],
+  ['hardcover_per_copy_kobo', 'Hardcover / copy'],
+];
+
+const NEXT_TRANSITION = {
+  paid: 'accepted',
+  accepted: 'printing',
+  printing: 'ready',
+};
+
+const NEXT_LABEL = {
+  paid: 'Accept order',
+  accepted: 'Start printing',
+  printing: 'Mark as ready',
+};
+
+function orderColumn(status) {
+  if (['placed', 'paid'].includes(status)) return 0;
+  if (['accepted', 'printing'].includes(status)) return 1;
+  if (['ready', 'handed_to_rider'].includes(status)) return 2;
+  return -1;
+}
+
+export function Vendor() {
+  const [shop, setShop] = useState(null);
+  const [orders, setOrders] = useState([]);
+  const [dashboard, setDashboard] = useState(null);
+  const [prices, setPrices] = useState(null);
+  const [availability, setAvailability] = useState('offline');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [busyOrder, setBusyOrder] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const loadShopData = useCallback(async () => {
+    const result = await apiRequest('/shops/me');
+    const approvedShop = result.shops.find(
+      (item) => item.approval_status === 'approved',
+    );
+    if (!approvedShop) {
+      setShop(null);
+      setOrders([]);
+      return;
+    }
+    const [orderResult, priceResult, dashboardResult] = await Promise.all([
+      apiRequest(`/shops/${encodeURIComponent(approvedShop.id)}/orders`),
+      apiRequest(`/shops/${encodeURIComponent(approvedShop.id)}/prices`),
+      apiRequest(`/shops/${encodeURIComponent(approvedShop.id)}/dashboard`),
+    ]);
+    setShop(approvedShop);
+    setOrders(orderResult.orders);
+    setDashboard(dashboardResult.dashboard);
+    setAvailability(approvedShop.availability_status);
+    setPrices(
+      Object.fromEntries(
+        PRICE_FIELDS.map(([key]) => [
+          key,
+          priceResult.prices
+            ? (Number(priceResult.prices[key]) / 100).toFixed(2)
+            : '0.00',
+        ]),
       ),
     );
-  const counts = [0, 1, 2].map((k) => orders.filter((o) => o.st === k).length);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    loadShopData()
+      .catch((requestError) => {
+        if (active) {
+          setError(requestError instanceof Error ? requestError.message : 'Could not load shop data.');
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [loadShopData]);
+
+  const updateAvailability = async () => {
+    if (!shop) return;
+    const next = availability === 'online' ? 'offline' : 'online';
+    setError('');
+    setNotice('');
+    setSaving(true);
+    try {
+      await apiRequest(`/shops/${encodeURIComponent(shop.id)}/availability`, {
+        method: 'PATCH',
+        body: JSON.stringify({ availability_status: next }),
+      });
+      setAvailability(next);
+      setNotice(`Shop is now ${next}.`);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Could not update shop availability.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const savePrices = async (event) => {
+    event.preventDefault();
+    if (!shop || !prices) return;
+    setError('');
+    setNotice('');
+    setSaving(true);
+    try {
+      const payload = Object.fromEntries(
+        PRICE_FIELDS.map(([key]) => {
+          const amount = Number(prices[key]);
+          if (!Number.isFinite(amount) || amount < 0 || amount > 1_000_000) {
+            throw new Error('Enter valid non-negative prices in naira.');
+          }
+          return [key, Math.round(amount * 100)];
+        }),
+      );
+      await apiRequest(`/shops/${encodeURIComponent(shop.id)}/prices`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      setNotice('Prices saved. New quotes will use this price version.');
+      await loadShopData();
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Could not save prices.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const advanceOrder = async (order) => {
+    const status = NEXT_TRANSITION[order.status];
+    if (!status || order.payment_status !== 'paid') return;
+    setError('');
+    setNotice('');
+    setBusyOrder(order.id);
+    try {
+      await apiRequest(`/orders/${encodeURIComponent(order.id)}/transitions`, {
+        method: 'POST',
+        body: JSON.stringify({ status }),
+      });
+      await loadShopData();
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Could not update this order.');
+    } finally {
+      setBusyOrder('');
+    }
+  };
+
+  if (loading) {
+    return <section className="view on"><div className="pg"><div className="wrap"><p>Loading shop dashboard…</p></div></div></section>;
+  }
+  if (!shop) {
+    return (
+      <section className="view on">
+        <div className="pg"><div className="wrap"><div className="card empty">No approved shop is linked to this account yet.</div></div></div>
+      </section>
+    );
+  }
+
+  const columns = [
+    { title: 'New orders', status: 0 },
+    { title: 'Printing', status: 1 },
+    { title: 'Ready to hand over', status: 2 },
+  ];
+
   return (
     <section className="view on" id="v-vendor">
       <div className="pg">
         <div className="wrap">
           <div className="rh">
             <div>
-              <h2>{shopName || 'Moremi Print Hub'}</h2>
-              <p className="mute">Today’s orders and prices.</p>
+              <h2>{shop.name}</h2>
+              <p className="mute">Live shop orders, prices, and availability.</p>
             </div>
             <button
               className="sw"
               role="switch"
-              aria-checked={online}
-              onClick={() => setOnline((v) => !v)}
+              aria-checked={availability === 'online'}
+              disabled={saving}
+              onClick={updateAvailability}
             >
               <span />
               <em style={{ fontStyle: 'normal' }}>
-                {online ? 'Online' : 'Offline'}
+                {saving ? 'Saving…' : availability === 'online' ? 'Online' : 'Offline'}
               </em>
             </button>
           </div>
-          <div className="ok">
-            {online
-              ? 'You’re online. Students can see and compare your prices.'
-              : 'You’re offline. Students can’t see your shop yet. Check your prices, then go online.'}
-          </div>
+          {error && <p className="er" role="alert">{error}</p>}
+          {notice && <p className="ok" role="status">{notice}</p>}
           <div className="stats">
-            <div className="card">
-              <span className="mute">New orders</span>
-              <b>{counts[0]}</b>
-            </div>
-            <div className="card">
-              <span className="mute">Printing</span>
-              <b>{counts[1]}</b>
-            </div>
-            <div className="card">
-              <span className="mute">Ready to hand over</span>
-              <b>{counts[2]}</b>
-            </div>
-            <div className="card">
-              <span className="mute">Paid today</span>
-              <b>{NAIRA(orders.reduce((a, o) => a + o.a, 0))}</b>
-            </div>
+            <div className="card"><span className="mute">Total orders</span><b>{dashboard?.order_count ?? '—'}</b></div>
+            <div className="card"><span className="mute">Active orders</span><b>{dashboard?.active_orders ?? '—'}</b></div>
+            <div className="card"><span className="mute">Completed</span><b>{dashboard?.completed_orders ?? '—'}</b></div>
+            <div className="card"><span className="mute">Paid revenue</span><b>{NAIRA(Number(dashboard?.paid_revenue_kobo || 0) / 100)}</b></div>
           </div>
+
           <div className="vend">
             <div className="kan">
-              {[0, 1, 2].map((column) => {
-                const list = orders.filter((o) => o.st === column);
+              {columns.map((column) => {
+                const list = orders.filter((order) => orderColumn(order.status) === column.status);
                 return (
-                  <div className="col" key={column}>
-                    <h3>
-                      {labels[column]}
-                      <span>{list.length}</span>
-                    </h3>
-                    {list.length ? (
-                      list.map((o) => (
-                        <div className="oc" key={o.id}>
-                          <b>
-                            PF-{o.id}, {o.w}
-                          </b>
-                          <span>{o.f}</span>
-                          <span className="mute">{o.s}</span>
-                          <span className="am">{NAIRA(o.a)} paid</span>
-                          <span>
-                            {o.d ? (
-                              <span className="tag f">Deliver to {o.d}</span>
-                            ) : (
-                              <span className="tag">Pickup</span>
-                            )}
-                          </span>
-                          <button onClick={() => advance(o.id)}>
-                            {column === 2 && o.d
-                              ? 'Hand to rider'
-                              : buttons[column]}
+                  <div className="col" key={column.status}>
+                    <h3>{column.title}<span>{list.length}</span></h3>
+                    {list.length ? list.map((order) => (
+                      <article className="oc" key={order.id}>
+                        <b>{order.order_number}</b>
+                        <span>{order.fulfillment_mode === 'delivery' ? 'Delivery' : 'Shop pickup'}</span>
+                        <span className="mute">{order.status.replaceAll('_', ' ')} · {order.payment_status}</span>
+                        <span className="am">{NAIRA(Number(order.total_kobo) / 100)}</span>
+                        {NEXT_TRANSITION[order.status] && (
+                          <button
+                            disabled={order.payment_status !== 'paid' || busyOrder === order.id}
+                            onClick={() => advanceOrder(order)}
+                            title={order.payment_status !== 'paid' ? 'Payment must be confirmed before fulfillment.' : ''}
+                          >
+                            {busyOrder === order.id ? 'Saving…' : NEXT_LABEL[order.status]}
                           </button>
-                        </div>
-                      ))
-                    ) : (
-                      <div className="empty">Nothing here right now.</div>
-                    )}
+                        )}
+                        {order.payment_status !== 'paid' && <small className="note">Waiting for confirmed payment; do not begin printing.</small>}
+                      </article>
+                    )) : <div className="empty">Nothing here right now.</div>}
                   </div>
                 );
               })}
             </div>
-            <div className="card">
+
+            <form className="card" onSubmit={savePrices}>
               <h3>My prices</h3>
               <p className="mute" style={{ fontSize: '14px' }}>
-                Per page, in naira. Students see these when comparing.
+                Prices are saved in kobo. Existing quotes keep their original price version.
               </p>
-              <div className="pi">
-                <label htmlFor="p1">Black &amp; white</label>
-                <input id="p1" defaultValue="20" />
-              </div>
-              <div className="pi">
-                <label htmlFor="p2">Colour</label>
-                <input id="p2" defaultValue="120" />
-              </div>
-              <div className="pi">
-                <label htmlFor="p3">Spiral binding</label>
-                <input id="p3" defaultValue="400" />
-              </div>
-              <div className="pi">
-                <label htmlFor="p4">Hardcover</label>
-                <input id="p4" defaultValue="2000" />
-              </div>
-              <div
-                className="pi"
-                style={{ gridTemplateColumns: '1fr', marginTop: '18px' }}
-              >
-                <b>Who delivers for you?</b>
-                <div className="seg">
-                  <button
-                    className={deliveryType === 'own' ? 'on' : ''}
-                    onClick={() => setDeliveryType('own')}
-                  >
-                    My own runner
-                  </button>
-                  <button
-                    className={deliveryType === 'net' ? 'on' : ''}
-                    onClick={() => setDeliveryType('net')}
-                  >
-                    Campus riders
-                  </button>
+              {PRICE_FIELDS.map(([key, label]) => (
+                <div className="pi" key={key}>
+                  <label htmlFor={key}>{label} (₦)</label>
+                  <input
+                    id={key}
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={prices[key]}
+                    onChange={(event) => setPrices((current) => ({
+                      ...current,
+                      [key]: event.target.value,
+                    }))}
+                  />
                 </div>
-                <span className="mute">
-                  Students pay a hostel delivery fee on top of printing. It goes
-                  to whoever delivers.
-                </span>
-              </div>
-              <button
-                className="btn w"
-                onClick={() => {
-                  setSaved(true);
-                  setTimeout(() => setSaved(false), 1600);
-                }}
-                style={{ marginTop: '16px' }}
-              >
-                {saved ? 'Prices saved' : 'Save prices'}
+              ))}
+              <button className="btn w" disabled={saving}>
+                {saving ? 'Saving…' : 'Save new price version'}
               </button>
-            </div>
+            </form>
           </div>
         </div>
       </div>

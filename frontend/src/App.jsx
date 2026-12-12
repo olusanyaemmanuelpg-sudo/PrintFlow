@@ -34,27 +34,7 @@ function App() {
     [authError, setAuthError] = useState(''),
     [next, setNext] = useState(''),
     [roles, setRoles] = useState({ rider: 'none', shop: 'none' }),
-    [staff, setStaff] = useState(null),
-    [applications, setApplications] = useState([
-      {
-        id: 1,
-        type: 'shop',
-        name: 'Kings Digital Press',
-        where: 'Ile-Ife town side',
-        description: 'Shop application',
-        status: 'pending',
-        checks: [false, false],
-      },
-      {
-        id: 2,
-        type: 'rider',
-        name: 'Femi O.',
-        where: 'Angola Hall',
-        description: 'Rider application, on foot',
-        status: 'pending',
-        checks: [false, false],
-      },
-    ]);
+    [staff, setStaff] = useState(null);
   useEffect(() => {
     let active = true;
     const restoreSession = async () => {
@@ -253,7 +233,6 @@ function App() {
         {(route === 'apply-rider' || route === 'apply-shop') && (
           <Apply
             kind={route === 'apply-rider' ? 'rider' : 'shop'}
-            user={user || { fullName: 'Student' }}
             roleStatus={roles[route === 'apply-rider' ? 'rider' : 'shop']}
           />
         )}{' '}
@@ -269,14 +248,6 @@ function App() {
         {route === 'admin' && staff && (
           <Admin
             staff={staff}
-            applications={applications}
-            setApplications={setApplications}
-            onDecision={(kind, status) =>
-              setRoles((r) => ({
-                ...r,
-                [kind]: status === 'approved' ? 'approved' : 'rejected',
-              }))
-            }
             onSignOut={signOutStaff}
           />
         )}

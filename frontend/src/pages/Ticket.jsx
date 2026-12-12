@@ -1,26 +1,63 @@
 import { useEffect, useState } from 'react';
 import { apiRequest } from '../api.js';
 import { NAIRA } from './common.jsx';
+import { TrackingMap } from './TrackingMap.jsx';
 
 const label = (value) =>
   value
     ? value.replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
     : 'Unavailable';
 
+function trackingDestination(destination) {
+  if (typeof destination === 'string') return destination;
+  return destination?.hostel || destination?.address || 'Delivery';
+}
+
 export function Ticket({ orderId }) {
   const [order, setOrder] = useState(null);
+  const [events, setEvents] = useState([]);
+  const [tracking, setTracking] = useState(null);
+  const [reports, setReports] = useState([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(Boolean(orderId));
-  const [report, setReport] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportBusy, setReportBusy] = useState(false);
+  const [reportMessage, setReportMessage] = useState('');
 
   useEffect(() => {
     let active = true;
-    if (!orderId) return undefined;
-    apiRequest(`/orders/${encodeURIComponent(orderId)}`)
-      .then((result) => {
-        if (active) setOrder(result.order);
-      })
-      .catch((requestError) => {
+    let refreshing = false;
+    if (!orderId) {
+      return undefined;
+    }
+
+    const load = async (includeReports = false) => {
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        const [orderResult, eventResult, reportResult] = await Promise.all([
+          apiRequest(`/orders/${encodeURIComponent(orderId)}`),
+          apiRequest(`/orders/${encodeURIComponent(orderId)}/events`),
+          includeReports
+            ? apiRequest(`/orders/${encodeURIComponent(orderId)}/reports`)
+            : Promise.resolve(null),
+        ]);
+        const currentOrder = orderResult.order;
+        const trackingResult =
+          currentOrder.fulfillment_mode === 'delivery' &&
+          currentOrder.payment_status === 'paid'
+            ? await apiRequest(
+                `/orders/${encodeURIComponent(orderId)}/tracking`,
+              )
+            : null;
+        if (active) {
+          setOrder(currentOrder);
+          setEvents(eventResult.events);
+          if (reportResult) setReports(reportResult.reports);
+          setTracking(trackingResult?.tracking || null);
+          setError('');
+        }
+      } catch (requestError) {
         if (active) {
           setError(
             requestError instanceof Error
@@ -28,20 +65,51 @@ export function Ticket({ orderId }) {
               : 'Could not load this order.',
           );
         }
-      })
-      .finally(() => {
+      } finally {
+        refreshing = false;
         if (active) setLoading(false);
-      });
+      }
+    };
 
+    load(true);
+    const timer = window.setInterval(() => load(), 10_000);
     return () => {
       active = false;
+      window.clearInterval(timer);
     };
   }, [orderId]);
 
+  const submitReport = async (event) => {
+    event.preventDefault();
+    setReportBusy(true);
+    setReportMessage('');
+    setError('');
+    const form = new FormData(event.currentTarget);
+    try {
+      await apiRequest(`/orders/${encodeURIComponent(orderId)}/reports`, {
+        method: 'POST',
+        body: JSON.stringify({
+          category: form.get('category'),
+          message: form.get('message'),
+        }),
+      });
+      setReportMessage('Your report was sent to PrintFlow support.');
+      setReportOpen(false);
+      const result = await apiRequest(`/orders/${encodeURIComponent(orderId)}/reports`);
+      setReports(result.reports);
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : 'Your report could not be submitted.',
+      );
+    } finally {
+      setReportBusy(false);
+    }
+  };
+
   const displayError =
-    error ||
-    (!orderId ? 'No order was selected. Order checkout is not yet available.' : '');
-  const displayOrder = orderId && !loading ? order : null;
+    error || (!orderId ? 'No order was selected.' : '');
   const delivery = order?.fulfillment_mode === 'delivery';
   return (
     <section className="view on" id="v-ticket">
@@ -51,9 +119,9 @@ export function Ticket({ orderId }) {
           <p className="mute">
             {loading
               ? 'Loading your order…'
-              : displayOrder
-                ? 'Show your order number when you collect.'
-                : 'Order details are loaded securely from PrintFlow.'}
+              : order
+                ? 'Order information and updates are loaded from PrintFlow.'
+                : 'Order details are available to the account that placed the order.'}
           </p>
           {displayError && (
             <div className="rapp">
@@ -61,41 +129,29 @@ export function Ticket({ orderId }) {
               <a className="btn ghost" href="#order">Back to order</a>
             </div>
           )}
-          {displayOrder && (
+          {order && (
             <div className={`tk${delivery ? ' d' : ''}`}>
               <div className="ticket">
                 <div className="hd">
                   <b>PrintFlow OAU</b>
-                  <span
-                    className="tag"
-                    style={{ background: '#fff', color: '#0B3D2B' }}
-                  >
+                  <span className="tag" style={{ background: '#fff', color: '#0B3D2B' }}>
                     {label(order.payment_status)}
                   </span>
                 </div>
                 <div className="bd">
                   <div className="code">{order.order_number}</div>
-                  <div className="mute" style={{ fontSize: '14px' }}>
-                    Order number
-                  </div>
-                  <p className="note">
-                    QR tickets are not currently provided by the backend.
-                  </p>
+                  <div className="mute" style={{ fontSize: '14px' }}>Order number</div>
+                  <p className="note">QR tickets are not available yet.</p>
                   <div className="perf" style={{ marginTop: '18px' }} />
                   <dl>
-                    <div>
-                      <dt>Status</dt>
-                      <dd>{label(order.status)}</dd>
-                    </div>
-                    <div>
-                      <dt>Fulfilment</dt>
-                      <dd>{delivery ? 'Delivery' : 'Shop pickup'}</dd>
-                    </div>
-                    <div>
-                      <dt>Total</dt>
-                      <dd>{NAIRA(Number(order.total_kobo) / 100)}</dd>
-                    </div>
+                    <div><dt>Shop</dt><dd>{order.shop_name}</dd></div>
+                    <div><dt>Status</dt><dd>{label(order.status)}</dd></div>
+                    <div><dt>Fulfilment</dt><dd>{delivery ? `Delivery to ${trackingDestination(order.destination)}` : 'Shop pickup'}</dd></div>
+                    <div><dt>Total</dt><dd>{NAIRA(Number(order.total_kobo) / 100)}</dd></div>
                   </dl>
+                  <div className="note">
+                    {order.specs?.page_count} pages · {order.specs?.copies} copies · {order.specs?.paper_size} · {label(order.specs?.print_type)}
+                  </div>
                   {order.delivery_code && (
                     <div className="code2">
                       <small>Your delivery code</small>
@@ -103,59 +159,105 @@ export function Ticket({ orderId }) {
                       <small>Share it only when the documents reach you.</small>
                     </div>
                   )}
+                  {order.payment_status !== 'paid' && (
+                    <p className="note">
+                      This order is unpaid. Payment is not available yet; the shop
+                      must not begin printing until payment is confirmed.
+                    </p>
+                  )}
                 </div>
               </div>
               <div className="card">
                 <h3>Order progress</h3>
-                <p className="mute">
-                  Payment: {label(order.payment_status)} · Order: {label(order.status)}
-                </p>
                 <ol className="tl">
-                  <li className="cur">
-                    <span className="d" />
-                    <div>
-                      <b>{label(order.status)}</b>
-                      <small>
-                        {order.delivery_status
-                          ? `Delivery: ${label(order.delivery_status)}`
-                          : 'Latest status from PrintFlow'}
-                      </small>
-                    </div>
-                  </li>
+                  {events.map((event) => (
+                    <li className="cur" key={event.id}>
+                      <span className="d" />
+                      <div>
+                        <b>{label(event.new_status)}</b>
+                        <small>{new Date(event.created_at).toLocaleString()}</small>
+                        {event.reason && <small>{event.reason}</small>}
+                      </div>
+                    </li>
+                  ))}
                 </ol>
+                {delivery && order.payment_status === 'paid' && (
+                  <section aria-label="Delivery tracking">
+                    <h3>Delivery tracking</h3>
+                    {tracking?.sharing && tracking.location ? (
+                      <>
+                        <TrackingMap location={tracking.location} />
+                        <p className="note">
+                          Latest location: {Number(tracking.location.latitude).toFixed(5)},
+                          {' '}{Number(tracking.location.longitude).toFixed(5)} · updated{' '}
+                          {new Date(tracking.location.observed_at).toLocaleTimeString()}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="note">
+                        {tracking?.sharing
+                          ? 'Waiting for a fresh rider location. This page checks for updates every 10 seconds.'
+                          : 'Live location is not currently being shared.'}
+                      </p>
+                    )}
+                  </section>
+                )}
                 <div className="row">
-                  <a className="btn ghost" href="#order">
-                    New order
-                  </a>
-                  <button className="btn ghost" onClick={() => setReport(true)}>
+                  <a className="btn ghost" href="#order">New order</a>
+                  <button className="btn ghost" onClick={() => setReportOpen(true)}>
                     Report a problem
                   </button>
                 </div>
+                {reportMessage && <p className="ok" role="status">{reportMessage}</p>}
+                {reports.length > 0 && (
+                  <div className="note">
+                    {reports.length} support {reports.length === 1 ? 'report' : 'reports'} submitted.
+                  </div>
+                )}
               </div>
             </div>
           )}
         </div>
       </div>
-      {report && (
+      {reportOpen && (
         <div
           className="sheet on"
           role="dialog"
           aria-modal="true"
           aria-label="Report a problem"
           onClick={(event) => {
-            if (event.target === event.currentTarget) setReport(false);
+            if (event.target === event.currentTarget && !reportBusy) setReportOpen(false);
           }}
         >
-          <div className="card">
+          <form className="card fm" onSubmit={submitReport}>
             <h3>Report a problem</h3>
-            <p className="mute" style={{ margin: '8px 0 16px' }}>
-              Problem reports cannot be submitted because the backend does not
-              currently provide a support endpoint.
-            </p>
-            <button className="btn w" onClick={() => setReport(false)}>
+            <label>
+              Category
+              <select name="category" defaultValue="order">
+                <option value="order">Order</option>
+                <option value="payment">Payment</option>
+                <option value="printing">Printing</option>
+                <option value="delivery">Delivery</option>
+                <option value="other">Other</option>
+              </select>
+            </label>
+            <label>
+              What happened?
+              <textarea name="message" minLength={5} maxLength={2000} required rows={5} />
+            </label>
+            {error && <p className="er" role="alert">{error}</p>}
+            <button className="btn w" disabled={reportBusy}>
+              {reportBusy ? 'Sending…' : 'Submit report'}
+            </button>
+            <button
+              className="btn ghost w"
+              type="button"
+              disabled={reportBusy}
+              onClick={() => setReportOpen(false)}
+            >
               Close
             </button>
-          </div>
+          </form>
         </div>
       )}
     </section>

@@ -1105,6 +1105,14 @@ nav a i {
   font-size: 11px;
   font-family: 'DM Sans', sans-serif;
 }
+.tracking-map {
+  width: 100%;
+  min-height: 280px;
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
 @media (max-width: 900px) {
   nav {
     position: fixed;
@@ -1242,7 +1250,8 @@ nav a i {
   margin-bottom: 14px;
 }
 .fm input:not([type='checkbox']),
-.fm select {
+.fm select,
+.fm textarea {
   border: 1.5px solid var(--line);
   background: var(--sf);
   border-radius: 10px;

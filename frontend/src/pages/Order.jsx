@@ -1,77 +1,58 @@
 import { useEffect, useState } from 'react';
-import {
-  FEES,
-  NAIRA,
-  printPrice,
-  bindingPrice,
-  deliveryFee,
-  specText,
-} from './common.jsx';
-import { Seg, ShopList } from './components.jsx';
+import { NAIRA } from './common.jsx';
+import { Seg } from './components.jsx';
 import { apiRequest } from '../api.js';
+
+const DESTINATIONS = [
+  'Angola Hall',
+  'Mozambique Hall',
+  'Moremi Hall',
+  'Awolowo Hall',
+  'Fajuyi Hall',
+  'Off campus, Ile-Ife',
+];
 
 export function Order() {
   const [specs, setSpecs] = useState({
-      color: 1,
-      size: 'A4',
-      copies: 2,
-      bind: 'sp',
-      shop: '',
-      mode: 'del',
-      host: 'Angola Hall',
-      file: 'Choose a document',
-    }),
-    [sheet, setSheet] = useState(false),
-    [shops, setShops] = useState([]),
-    [shopsLoading, setShopsLoading] = useState(true),
-    [shopsError, setShopsError] = useState(''),
-    [uploading, setUploading] = useState(false),
-    [uploadId, setUploadId] = useState(null),
-    [uploadError, setUploadError] = useState('');
-  const shop = shops.find((item) => item.id === specs.shop),
-    printing = shop ? printPrice(shop, specs) : 0,
-    binding = shop ? bindingPrice(shop, specs) : 0,
-    delivery = deliveryFee(specs),
-    amount = printing + binding + delivery;
+    print_type: 'colour',
+    paper_size: 'A4',
+    page_count: 24,
+    copies: 2,
+    binding: 'spiral',
+    fulfillment_mode: 'delivery',
+    destination: DESTINATIONS[0],
+  });
+  const [shops, setShops] = useState([]);
+  const [shopsLoading, setShopsLoading] = useState(true);
+  const [shopsError, setShopsError] = useState('');
+  const [uploadId, setUploadId] = useState('');
+  const [uploadName, setUploadName] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState('');
+  const [quotes, setQuotes] = useState([]);
+  const [quoting, setQuoting] = useState(false);
+  const [selectedQuote, setSelectedQuote] = useState(null);
+  const [quoteError, setQuoteError] = useState('');
+  const [creatingOrder, setCreatingOrder] = useState(false);
+
+  const updateSpecs = (update) => {
+    setSpecs(update);
+    setQuotes([]);
+    setSelectedQuote(null);
+    setQuoteError('');
+  };
 
   useEffect(() => {
     let active = true;
-    const loadShops = async () => {
-      try {
-        const result = await apiRequest('/shops', { auth: false });
-        const available = await Promise.all(
-          result.shops.map(async (item) => {
-            const priceResult = await apiRequest(
-              `/shops/${encodeURIComponent(item.id)}/prices`,
-              { auth: false },
-            );
-            const prices = priceResult.prices;
-            if (!prices || item.availability_status !== 'online') return null;
-            return {
-              id: item.id,
-              n: item.name,
-              l: item.address || 'Address not listed',
-              bw: Number(prices.black_white_per_page_kobo) / 100,
-              co: Number(prices.colour_per_page_kobo) / 100,
-              sp: Number(prices.spiral_per_copy_kobo) / 100,
-              hd: Number(prices.hardcover_per_copy_kobo) / 100,
-              r: item.rating_count
-                ? (Number(item.rating_sum) / Number(item.rating_count)).toFixed(1)
-                : '',
-            };
-          }),
-        );
+    apiRequest('/shops', { auth: false })
+      .then(({ shops: available }) => {
         if (active) {
-          const listedShops = available.filter(Boolean);
-          setShops(listedShops);
-          setSpecs((current) => ({
-            ...current,
-            shop: listedShops.some((item) => item.id === current.shop)
-              ? current.shop
-              : listedShops[0]?.id || '',
-          }));
+          setShops(
+            available.filter((shop) => shop.availability_status === 'online'),
+          );
         }
-      } catch (requestError) {
+      })
+      .catch((requestError) => {
         if (active) {
           setShopsError(
             requestError instanceof Error
@@ -79,11 +60,10 @@ export function Order() {
               : 'Could not load print shops.',
           );
         }
-      } finally {
+      })
+      .finally(() => {
         if (active) setShopsLoading(false);
-      }
-    };
-    loadShops();
+      });
     return () => {
       active = false;
     };
@@ -91,8 +71,10 @@ export function Order() {
 
   const uploadDocument = async (file) => {
     setUploadError('');
-    setUploadId(null);
-    setSpecs((current) => ({ ...current, file: file.name }));
+    setUploadId('');
+    setUploadName(file.name);
+    setQuotes([]);
+    setSelectedQuote(null);
     setUploading(true);
     try {
       if (file.size > 25 * 1024 * 1024) {
@@ -112,9 +94,13 @@ export function Order() {
         body: file,
       });
       if (!uploaded.ok) throw new Error('The document could not be uploaded.');
-      await apiRequest(`/uploads/${encodeURIComponent(result.upload.id)}/complete`, {
-        method: 'POST',
-      });
+      const completed = await apiRequest(
+        `/uploads/${encodeURIComponent(result.upload.id)}/complete`,
+        { method: 'POST' },
+      );
+      if (completed.upload?.scan_status !== 'clean') {
+        throw new Error('The document did not pass the malware scan.');
+      }
       setUploadId(result.upload.id);
     } catch (requestError) {
       setUploadError(
@@ -127,8 +113,86 @@ export function Order() {
     }
   };
 
-  const openCheckout = () => {
-    setSheet(true);
+  const calculateQuotes = async () => {
+    setQuoteError('');
+    setQuotes([]);
+    setSelectedQuote(null);
+    setQuoting(true);
+    try {
+      const results = await Promise.all(
+        shops.map(async (shop) => {
+          try {
+            const result = await apiRequest('/quotes', {
+              method: 'POST',
+              body: JSON.stringify({
+                shop_id: shop.id,
+                upload_id: uploadId,
+                print_type: specs.print_type,
+                paper_size: specs.paper_size,
+                page_count: Number(specs.page_count),
+                copies: Number(specs.copies),
+                binding: specs.binding,
+                fulfillment_mode: specs.fulfillment_mode,
+                destination:
+                  specs.fulfillment_mode === 'delivery'
+                    ? specs.destination
+                    : null,
+              }),
+            });
+            return { shop, quote: result.quote };
+          } catch (requestError) {
+            return {
+              shop,
+              error:
+                requestError instanceof Error
+                  ? requestError.message
+                  : 'Quote unavailable.',
+            };
+          }
+        }),
+      );
+      const available = results.filter((result) => result.quote);
+      setQuotes(available);
+      if (!available.length) {
+        setQuoteError(
+          results[0]?.error ||
+            'No online shops can quote this order right now.',
+        );
+      }
+    } catch (requestError) {
+      setQuoteError(
+        requestError instanceof Error
+          ? requestError.message
+          : 'Could not calculate shop quotes.',
+      );
+    } finally {
+      setQuoting(false);
+    }
+  };
+
+  const createOrder = async () => {
+    if (!selectedQuote || !uploadId) return;
+    setCreatingOrder(true);
+    setQuoteError('');
+    try {
+      const result = await apiRequest('/orders', {
+        method: 'POST',
+        headers: { 'Idempotency-Key': crypto.randomUUID() },
+        body: JSON.stringify({
+          quote_id: selectedQuote.id,
+          upload_id: uploadId,
+        }),
+      });
+      location.hash = `ticket?orderId=${encodeURIComponent(result.order.id)}`;
+    } catch (requestError) {
+      setQuoteError(
+        requestError instanceof Error
+          ? requestError.message
+          : 'The order could not be created.',
+      );
+    } finally {
+      setCreatingOrder(false);
+    }
   };
 
   return (
@@ -136,246 +200,197 @@ export function Order() {
       <div className="pg">
         <div className="wrap">
           <h2>New print order</h2>
-          <p className="mute">Prices update as you change your specs.</p>
+          <p className="mute">
+            PrintFlow calculates and stores the quote on the server. Payment is
+            not available yet.
+          </p>
           <div className="ord">
             <div className="stack">
               <div className="card">
-                <h3>
-                  <span>1</span>Upload your document
-                </h3>
+                <h3><span>1</span>Upload your document</h3>
                 <label className="drop">
                   <input
                     type="file"
                     accept=".pdf,.docx,.jpg,.jpeg,.png"
-                    onChange={(e) => {
-                      if (e.target.files[0]) uploadDocument(e.target.files[0]);
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      if (file) uploadDocument(file);
                     }}
                   />
-                  <div className="pdf">PDF</div>
+                  <div className="pdf">FILE</div>
                   <div>
-                    <b>{uploading ? 'Uploading…' : specs.file}</b>
+                    <b>{uploading ? 'Uploading and scanning…' : uploadName || 'Choose a document'}</b>
                     <div className="mute" style={{ fontSize: '14px' }}>
-                    {uploadId
-                      ? 'Document uploaded and awaiting malware scan.'
-                      : 'Tap to choose a document (PDF, DOCX, JPEG or PNG; up to 25 MB).'}
+                      {uploadId
+                        ? 'Malware scan passed. This private upload expires after seven days.'
+                        : 'PDF, DOCX, JPEG or PNG; up to 25 MB.'}
                     </div>
                   </div>
                 </label>
                 {uploadError && <p className="er" role="alert">{uploadError}</p>}
-                <p className="note">
-                Your file stays private to your account until the backend
-                completes its scan and applies its retention policy.
-                </p>
               </div>
+
               <div className="card">
-                <h3>
-                  <span>2</span>Choose your specs
-                </h3>
+                <h3><span>2</span>Choose your specifications</h3>
                 <div className="fld">
                   <b>Print type</b>
                   <Seg
-                    dataKey="color"
-                    current={specs.color}
-                    setSpecs={setSpecs}
+                    dataKey="print_type"
+                    current={specs.print_type}
+                    setSpecs={updateSpecs}
                     values={[
-                      { value: 0, label: 'Black & white' },
-                      { value: 1, label: 'Colour' },
+                      { value: 'black_white', label: 'Black & white' },
+                      { value: 'colour', label: 'Colour' },
                     ]}
                   />
                 </div>
                 <div className="fld">
                   <b>Paper size</b>
                   <Seg
-                    dataKey="size"
-                    current={specs.size}
-                    setSpecs={setSpecs}
-                    values={[
-                      { value: 'A5', label: 'A5' },
-                      { value: 'A4', label: 'A4' },
-                      { value: 'A3', label: 'A3' },
-                    ]}
+                    dataKey="paper_size"
+                    current={specs.paper_size}
+                    setSpecs={updateSpecs}
+                    values={['A5', 'A4', 'A3'].map((value) => ({ value, label: value }))}
                   />
                 </div>
                 <div className="fld">
-                  <b>Copies</b>
-                  <div className="step">
-                    <button
-                      onClick={() =>
-                        setSpecs((s) => ({
-                          ...s,
-                          copies: Math.max(1, s.copies - 1),
-                        }))
-                      }
-                    >
-                      −
-                    </button>
-                    <b>{specs.copies}</b>
-                    <button
-                      onClick={() =>
-                        setSpecs((s) => ({
-                          ...s,
-                          copies: Math.min(50, s.copies + 1),
-                        }))
-                      }
-                    >
-                      +
-                    </button>
-                  </div>
+                  <label htmlFor="page-count"><b>Pages per copy</b></label>
+                  <input
+                    id="page-count"
+                    type="number"
+                    min="1"
+                    max="1000"
+                    value={specs.page_count}
+                    onChange={(event) => updateSpecs((current) => ({
+                      ...current,
+                      page_count: event.target.value,
+                    }))}
+                  />
+                  <p className="note">Enter the number of pages in your document.</p>
+                </div>
+                <div className="fld">
+                  <label htmlFor="copies"><b>Copies</b></label>
+                  <input
+                    id="copies"
+                    type="number"
+                    min="1"
+                    max="50"
+                    value={specs.copies}
+                    onChange={(event) => updateSpecs((current) => ({
+                      ...current,
+                      copies: event.target.value,
+                    }))}
+                  />
                 </div>
                 <div className="fld">
                   <b>Binding</b>
                   <Seg
-                    dataKey="bind"
-                    current={specs.bind}
-                    setSpecs={setSpecs}
+                    dataKey="binding"
+                    current={specs.binding}
+                    setSpecs={updateSpecs}
                     values={[
-                      { value: 'no', label: 'None' },
-                      { value: 'sp', label: 'Spiral' },
-                      { value: 'hd', label: 'Hardcover' },
+                      { value: 'none', label: 'None' },
+                      { value: 'spiral', label: 'Spiral' },
+                      { value: 'hardcover', label: 'Hardcover' },
                     ]}
                   />
                 </div>
                 <div className="fld">
-                  <b>Get it</b>
+                  <b>Fulfilment</b>
                   <Seg
-                    dataKey="mode"
-                    current={specs.mode}
-                    setSpecs={setSpecs}
+                    dataKey="fulfillment_mode"
+                    current={specs.fulfillment_mode}
+                    setSpecs={updateSpecs}
                     values={[
-                      { value: 'pick', label: 'Pick up at shop' },
-                      { value: 'del', label: 'Deliver to my hostel' },
+                      { value: 'pickup', label: 'Pick up at shop' },
+                      { value: 'delivery', label: 'Deliver to my hostel' },
                     ]}
                   />
                 </div>
-                {specs.mode === 'del' && (
-                  <div className="fld">
-                    <b>Deliver to</b>
-                    <div>
-                      <select
-                        value={specs.host}
-                        onChange={(e) =>
-                          setSpecs((s) => ({ ...s, host: e.target.value }))
-                        }
-                      >
-                        {Object.keys(FEES).map((h) => (
-                          <option key={h}>{h}</option>
-                        ))}
-                      </select>
-                      <p className="note">
-                        Fee of {NAIRA(delivery)} is included in the estimate.
-                        Share your delivery code only when the documents reach
-                        you.
-                      </p>
-                    </div>
-                  </div>
+                {specs.fulfillment_mode === 'delivery' && (
+                  <label className="fld">
+                    <b>Delivery destination</b>
+                    <select
+                      value={specs.destination}
+                      onChange={(event) => updateSpecs((current) => ({
+                        ...current,
+                        destination: event.target.value,
+                      }))}
+                    >
+                      {DESTINATIONS.map((destination) => (
+                        <option key={destination} value={destination}>{destination}</option>
+                      ))}
+                    </select>
+                  </label>
                 )}
               </div>
+
               <div className="card">
-                <h3>
-                  <span>3</span>Compare and pick a shop
-                </h3>
-                <ShopList
-                  specs={specs}
-                  selected={specs.shop}
-                  actionable
-                  shops={shops}
-                  onSelect={(id) => setSpecs((s) => ({ ...s, shop: id }))}
-                />
-                {shopsLoading && <p className="mute">Loading approved print shops…</p>}
-                {!shopsLoading && shopsError && (
-                  <p className="er" role="alert">{shopsError}</p>
-                )}
+                <h3><span>3</span>Choose a shop</h3>
+                {shopsLoading && <p className="mute">Loading approved shops…</p>}
+                {shopsError && <p className="er" role="alert">{shopsError}</p>}
                 {!shopsLoading && !shopsError && !shops.length && (
-                  <p className="mute">No online print shops with current prices are available.</p>
+                  <p className="mute">No approved online shops are available.</p>
                 )}
+                <div className="shops">
+                  {quotes.map(({ shop, quote }) => (
+                    <button
+                      type="button"
+                      key={quote.id}
+                      className={`shop${selectedQuote?.id === quote.id ? ' sel' : ''}`}
+                      onClick={() => setSelectedQuote(quote)}
+                    >
+                      <span><b>{shop.name}</b></span>
+                      <span className="pr">{NAIRA(Number(quote.total_kobo) / 100)}</span>
+                      <small>{shop.address || 'Address not listed'} · server quote expires {new Date(quote.expires_at).toLocaleTimeString()}</small>
+                    </button>
+                  ))}
+                </div>
+                <button
+                  className="btn ghost"
+                  type="button"
+                  onClick={calculateQuotes}
+                  disabled={!uploadId || shopsLoading || !shops.length || quoting || uploading}
+                >
+                  {quoting ? 'Calculating…' : 'Calculate server quotes'}
+                </button>
+                {quoteError && <p className="er" role="alert">{quoteError}</p>}
               </div>
             </div>
-            <div className="pbar">
-              <div>
-                <small className="mute">Total</small>
-                <b>{NAIRA(amount)}</b>
-              </div>
-              <button className="btn" onClick={openCheckout}>
-                Pay with Novac
-              </button>
-            </div>
-            <aside className="card sum" aria-label="Order summary">
+
+            <aside className="card sum" aria-label="Server order quote">
               <h3>Your order</h3>
               <dl>
-                <div>
-                  <dt>File</dt>
-                  <dd>{specs.file}</dd>
-                </div>
-                <div>
-                  <dt>Specs</dt>
-                  <dd>{specText(specs)}</dd>
-                </div>
-                <div>
-                  <dt>Shop</dt>
-                  <dd>{shop?.n || 'No shop selected'}</dd>
-                </div>
-                <div>
-                  <dt>Printing</dt>
-                  <dd>{NAIRA(printing)}</dd>
-                </div>
-                <div>
-                  <dt>Binding</dt>
-                  <dd>{binding ? NAIRA(binding) : 'None'}</dd>
-                </div>
-                <div>
-                  <dt>Delivery</dt>
-                  <dd>
-                    {specs.mode === 'del'
-                      ? `${NAIRA(delivery)} to ${specs.host}`
-                      : 'Pick up'}
-                  </dd>
-                </div>
+                <div><dt>File</dt><dd>{uploadName || 'Not uploaded'}</dd></div>
+                <div><dt>Specifications</dt><dd>{specs.page_count} pages · {specs.copies} copies · {specs.paper_size} · {specs.print_type.replace('_', ' ')}</dd></div>
+                <div><dt>Shop</dt><dd>{selectedQuote?.shop_name || 'Select a shop quote'}</dd></div>
+                {selectedQuote?.line_items && (
+                  <>
+                    <div><dt>Printing</dt><dd>{NAIRA(Number(selectedQuote.line_items.printing_kobo) / 100)}</dd></div>
+                    <div><dt>Binding</dt><dd>{NAIRA(Number(selectedQuote.line_items.binding_kobo) / 100)}</dd></div>
+                    <div><dt>Delivery</dt><dd>{NAIRA(Number(selectedQuote.line_items.delivery_fee_kobo) / 100)}</dd></div>
+                  </>
+                )}
               </dl>
               <div className="tot">
-                <span>Total</span>
-                <b>{NAIRA(amount)}</b>
+                <span>Server total</span>
+                <b>{selectedQuote ? NAIRA(Number(selectedQuote.total_kobo) / 100) : '—'}</b>
               </div>
-              <button className="btn w" onClick={openCheckout}>
-                Pay with Novac
+              <button
+                className="btn w"
+                onClick={createOrder}
+                disabled={!selectedQuote || !uploadId || creatingOrder}
+              >
+                {creatingOrder ? 'Creating order…' : 'Create order (unpaid)'}
               </button>
               <p className="note">
-                A QR ticket becomes available after an order is placed and
-                payment is confirmed. Online checkout is not yet available.
+                No payment is taken. Your order remains unpaid until payment is
+                integrated and confirmed by the backend.
               </p>
             </aside>
           </div>
         </div>
       </div>
-      {sheet && (
-        <div
-          className="sheet on"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Novac checkout"
-        >
-          <div className="card">
-            <span className="nv-logo">Novac</span>
-            <p className="mute" style={{ margin: '14px 0 4px' }}>
-              Checkout unavailable
-            </p>
-            <div style={{ font: "800 38px 'Bricolage Grotesque'" }}>
-              {NAIRA(amount)}
-            </div>
-            <p className="note" style={{ margin: '6px 0 20px' }}>
-              {uploadId
-                ? 'Your document upload is awaiting its malware scan. PrintFlow does not currently have an order or payment endpoint.'
-                : 'PrintFlow does not currently have an order or payment endpoint, so no payment has been started.'}
-            </p>
-            <button
-              className="btn ghost w"
-              onClick={() => setSheet(false)}
-              style={{ marginTop: '16px' }}
-            >
-              Close
-            </button>
-          </div>
-        </div>
-      )}
     </section>
   );
 }
