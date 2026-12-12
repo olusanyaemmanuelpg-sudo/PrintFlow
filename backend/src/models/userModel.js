@@ -33,8 +33,17 @@ async function createOrFindPending(client, { fullName, email, phone, passwordHas
 
 async function findCredentialsByEmail(email) {
   const result = await pool.query(
-    `SELECT id, full_name, email, phone, password_hash, phone_verified_at
-       FROM users WHERE email = $1`,
+    `SELECT u.id, u.full_name, u.email, u.phone, u.password_hash,
+            u.phone_verified_at,
+            COALESCE(
+              array_agg(r.name) FILTER (WHERE r.name IS NOT NULL),
+              '{}'
+            ) AS roles
+       FROM users u
+       LEFT JOIN user_roles ur ON ur.user_id = u.id
+       LEFT JOIN roles r ON r.id = ur.role_id
+      WHERE u.email = $1
+      GROUP BY u.id`,
     [email],
   );
   return result.rows[0] || null;

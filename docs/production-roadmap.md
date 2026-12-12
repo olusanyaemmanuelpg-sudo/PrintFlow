@@ -130,10 +130,14 @@ CI without accessing production data.
 - Confirm the password-hashing algorithm against the requirements before
   production; the current implementation uses bcrypt. Never log or store
   plaintext passwords.
+- Require authenticator-app TOTP for staff sign-in. Provision judge/staff
+  accounts with the operator-only `npm run db:provision-staff` command and
+  deliver the enrollment URI privately; never use shared all-access tokens or
+  a demo MFA bypass.
 - Use secure, HttpOnly, SameSite cookies (with CSRF protection for cookie
   mutations) or another reviewed session design.
-- Require MFA for staff; provision staff accounts through controlled
-  invitation/admin processes, never public signup.
+- Add audited staff invitations, scoped permissions, and a secure MFA recovery
+  process; keep public self-promotion to staff disabled.
 - Implement server-side authorization middleware and resource ownership checks.
 - Add login, OTP, reset, and sensitive-action rate limits.
 - Replace React's local-only `user`, `roles`, and `staff` assumptions with

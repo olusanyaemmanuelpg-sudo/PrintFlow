@@ -1,16 +1,25 @@
+process.env.JWT_ACCESS_SECRET ||= Buffer.alloc(32, 1).toString('hex');
+
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const bcrypt = require('bcrypt');
+const jwt = require('jsonwebtoken');
 const { pool } = require('../../src/database/pool');
 const userModel = require('../../src/models/userModel');
+const authSessionModel = require('../../src/models/authSessionModel');
 const otpChallengeModel = require('../../src/models/otpChallengeModel');
 const phoneOtpService = require('../../src/services/phoneOtpService');
+const staffMfaService = require('../../src/services/staffMfaService');
 
 const deliveredChallenges = [];
 const originalDeliverOtpChallenge = phoneOtpService.deliverOtpChallenge;
 phoneOtpService.deliverOtpChallenge = async (...args) => {
   deliveredChallenges.push(args);
 };
-const { resendPhoneVerification } = require('../../src/controllers/authController');
+const {
+  login,
+  resendPhoneVerification,
+} = require('../../src/controllers/authController');
 phoneOtpService.deliverOtpChallenge = originalDeliverOtpChallenge;
 
 function createResponse() {
@@ -23,6 +32,14 @@ function createResponse() {
     },
     json(body) {
       this.body = body;
+      return this;
+    },
+    cookie(name, value, options) {
+      this.cookies ||= [];
+      this.cookies.push({ name, value, options });
+      return this;
+    },
+    clearCookie() {
       return this;
     },
   };
@@ -124,4 +141,60 @@ test('returns the existing cooldown response when a resend is rate limited', asy
   assert.equal(response.body.error.retryAfterSeconds, 42);
   assert.equal(client.queries.at(-1), 'ROLLBACK');
   assert.equal(client.released, true);
+});
+
+test('requires staff TOTP before creating a session', async (t) => {
+  const password = 'correct-staff-password';
+  const passwordHash = await bcrypt.hash(password, 4);
+  t.mock.method(userModel, 'findCredentialsByEmail', async () => ({
+    id: 'staff-1',
+    full_name: 'Staff User',
+    email: 'staff@example.edu',
+    phone: null,
+    phone_verified_at: null,
+    password_hash: passwordHash,
+    roles: ['staff'],
+  }));
+  const verifyCode = t.mock.method(
+    staffMfaService,
+    'verifyCode',
+    async () => ({ kind: 'verified' }),
+  );
+  const client = createClient();
+  t.mock.method(pool, 'connect', async () => client);
+  t.mock.method(authSessionModel, 'createWithRefreshToken', async () => {});
+
+  const missingCodeResponse = createResponse();
+  await login(
+    {
+      body: { email: 'staff@example.edu', password },
+      get: () => '',
+    },
+    missingCodeResponse,
+    (error) => { throw error; },
+  );
+  assert.equal(missingCodeResponse.statusCode, 401);
+  assert.equal(missingCodeResponse.body.error.code, 'STAFF_MFA_REQUIRED');
+  assert.equal(verifyCode.mock.callCount(), 0);
+
+  const verifiedResponse = createResponse();
+  await login(
+    {
+      body: { email: 'staff@example.edu', password, mfaCode: '123456' },
+      get: () => '',
+    },
+    verifiedResponse,
+    (error) => { throw error; },
+  );
+  assert.equal(verifiedResponse.statusCode, 200);
+  assert.equal(verifiedResponse.body.token_type, 'Bearer');
+  assert.equal(verifyCode.mock.callCount(), 1);
+  assert.equal(verifiedResponse.cookies.length, 1);
+  assert.deepEqual(
+    jwt.verify(
+      verifiedResponse.body.access_token,
+      process.env.JWT_ACCESS_SECRET,
+    ).amr,
+    ['pwd', 'totp'],
+  );
 });

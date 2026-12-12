@@ -6,6 +6,7 @@ const { config, getJwtAccessSecret } = require('../config');
 const userModel = require('../models/userModel');
 const authSessionModel = require('../models/authSessionModel');
 const otpChallengeModel = require('../models/otpChallengeModel');
+const staffMfaService = require('../services/staffMfaService');
 const {
   deliverOtpChallenge,
   invalidOtpResponse,
@@ -38,8 +39,10 @@ function createOpaqueToken() {
   return crypto.randomBytes(32).toString('base64url');
 }
 
-function issueAccessToken(userId, sessionId) {
-  return jwt.sign({ sid: sessionId }, getJwtAccessSecret(), {
+function issueAccessToken(userId, sessionId, mfaVerified = false) {
+  const claims = { sid: sessionId };
+  if (mfaVerified) claims.amr = ['pwd', 'totp'];
+  return jwt.sign(claims, getJwtAccessSecret(), {
     algorithm: 'HS256',
     expiresIn: ACCESS_TOKEN_SECONDS,
     subject: userId,
@@ -248,7 +251,49 @@ async function login(req, res, next) {
         },
       });
     }
-    if (!user.phone_verified_at) {
+    const isStaff = user.roles?.includes('staff');
+    if (isStaff) {
+      if (
+        typeof req.body?.mfaCode !== 'string' ||
+        !/^\d{6}$/.test(req.body.mfaCode)
+      ) {
+        return res.status(401).json({
+          error: {
+            code: 'STAFF_MFA_REQUIRED',
+            message: 'A valid authenticator code is required.',
+          },
+        });
+      }
+      const mfaResult = await staffMfaService.verifyCode(
+        user.id,
+        req.body?.mfaCode,
+      );
+      if (mfaResult.kind === 'not_configured') {
+        return res.status(403).json({
+          error: {
+            code: 'STAFF_MFA_NOT_CONFIGURED',
+            message: 'Staff authenticator enrollment is required.',
+          },
+        });
+      }
+      if (mfaResult.kind === 'locked') {
+        return res.status(429).json({
+          error: {
+            code: 'STAFF_MFA_LOCKED',
+            message: 'Too many invalid authenticator codes. Try again later.',
+          },
+        });
+      }
+      if (mfaResult.kind !== 'verified') {
+        return res.status(401).json({
+          error: {
+            code: 'STAFF_MFA_INVALID',
+            message: 'Authenticator code is invalid.',
+          },
+        });
+      }
+    }
+    if (!user.phone_verified_at && !isStaff) {
       return res.status(403).json({
         error: {
           code: 'PHONE_NOT_VERIFIED',
@@ -270,6 +315,7 @@ async function login(req, res, next) {
         expiresAt,
         userAgent: (req.get('user-agent') || '').slice(0, 500),
         refreshTokenHash: hashToken(refreshToken),
+        mfaVerifiedAt: isStaff ? new Date() : null,
       });
       await client.query('COMMIT');
     } catch (error) {
@@ -282,7 +328,7 @@ async function login(req, res, next) {
     setRefreshCookie(res, refreshToken);
     return res.status(200).json({
       token_type: 'Bearer',
-      access_token: issueAccessToken(user.id, sessionId),
+      access_token: issueAccessToken(user.id, sessionId, isStaff),
       expires_in: ACCESS_TOKEN_SECONDS,
       user: {
         id: user.id,
@@ -312,6 +358,7 @@ async function refresh(req, res, next) {
   let userId;
   let sessionId;
   let replacementToken;
+  let mfaVerifiedAt;
 
   try {
     await client.query('BEGIN');
@@ -346,7 +393,11 @@ async function refresh(req, res, next) {
     const expired =
       new Date(row.token_expires_at) <= new Date() ||
       new Date(row.session_expires_at) <= new Date();
-    if (row.revoked_at || expired || !row.phone_verified_at) {
+    if (
+      row.revoked_at ||
+      expired ||
+      (!row.phone_verified_at && !row.mfa_verified_at)
+    ) {
       await client.query('ROLLBACK');
       clearRefreshCookie(res);
       return res.status(401).json({
@@ -359,6 +410,7 @@ async function refresh(req, res, next) {
 
     userId = row.user_id;
     sessionId = row.session_id;
+    mfaVerifiedAt = row.mfa_verified_at;
     replacementToken = createOpaqueToken();
     await authSessionModel.markRefreshTokenUsed(client, row.token_id);
     await authSessionModel.storeRefreshToken(
@@ -378,7 +430,11 @@ async function refresh(req, res, next) {
   setRefreshCookie(res, replacementToken);
   return res.status(200).json({
     token_type: 'Bearer',
-    access_token: issueAccessToken(userId, sessionId),
+    access_token: issueAccessToken(
+      userId,
+      sessionId,
+      Boolean(mfaVerifiedAt),
+    ),
     expires_in: ACCESS_TOKEN_SECONDS,
   });
 }

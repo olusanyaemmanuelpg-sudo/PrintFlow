@@ -5,6 +5,7 @@ const config = Object.freeze({
   dbPoolMax: Number(process.env.DB_POOL_MAX || 10),
   jwtAccessSecret: process.env.JWT_ACCESS_SECRET,
   deliveryCodeEncryptionKey: process.env.DELIVERY_CODE_ENCRYPTION_KEY,
+  staffMfaEncryptionKey: process.env.STAFF_MFA_ENCRYPTION_KEY,
   r2: Object.freeze({
     accountId: process.env.R2_ACCOUNT_ID,
     accessKeyId: process.env.R2_ACCESS_KEY_ID,
@@ -38,6 +39,17 @@ function getDeliveryCodeEncryptionKey() {
   if (key.length !== 32 || key.toString('base64') !== encoded) {
     throw new Error(
       'DELIVERY_CODE_ENCRYPTION_KEY must be a base64-encoded 32-byte key',
+    );
+  }
+  return key;
+}
+
+function getStaffMfaEncryptionKey() {
+  const encoded = config.staffMfaEncryptionKey || '';
+  const key = Buffer.from(encoded, 'base64');
+  if (key.length !== 32 || key.toString('base64') !== encoded) {
+    throw new Error(
+      'STAFF_MFA_ENCRYPTION_KEY must be a base64-encoded 32-byte key',
     );
   }
   return key;
@@ -77,6 +89,9 @@ function assertConfig() {
       'Production document storage requires R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, and R2_BUCKET',
     );
   }
+  if (config.nodeEnv === 'production') {
+    getStaffMfaEncryptionKey();
+  }
   if (config.nodeEnv === 'production' && !config.messageCentral.authToken) {
     throw new Error(
       'Production OTP delivery requires MESSAGE_CENTRAL_AUTH_TOKEN',
@@ -88,6 +103,7 @@ module.exports = {
   assertConfig,
   config,
   getDeliveryCodeEncryptionKey,
+  getStaffMfaEncryptionKey,
   getClientOrigin,
   getJwtAccessSecret,
 };

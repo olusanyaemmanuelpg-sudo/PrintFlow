@@ -11,6 +11,7 @@ import Apply from './pages/Apply.jsx';
 import StaffLogin from './pages/StaffLogin.jsx';
 import Admin from './pages/Admin.jsx';
 import { ForgotPassword, ResetPassword } from './pages/PasswordRecovery.jsx';
+import { API_BASE_URL } from './api.js';
 
 function App() {
   const [route, setRoute] = useState((location.hash || '#home').slice(1)),
@@ -103,6 +104,18 @@ function App() {
     setNext('');
     setRoute(target);
     location.hash = target;
+  };
+  const signOutStaff = async () => {
+    const response = await fetch(`${API_BASE_URL}/auth/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${staff.accessToken}` },
+      credentials: 'include',
+    });
+    if (!response.ok) {
+      throw new Error('Could not sign out. Please try again.');
+    }
+    setStaff(null);
+    location.hash = 'staff';
   };
   const submitApplication = (kind, name) => {
     setRoles((r) => ({ ...r, [kind]: 'pending' }));
@@ -231,10 +244,7 @@ function App() {
                 [kind]: status === 'approved' ? 'approved' : 'rejected',
               }))
             }
-            onSignOut={() => {
-              setStaff(null);
-              location.hash = 'staff';
-            }}
+            onSignOut={signOutStaff}
           />
         )}
       </main>

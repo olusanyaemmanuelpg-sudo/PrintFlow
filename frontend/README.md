@@ -1,5 +1,14 @@
 # React + Vite
 
+## Staff login
+
+Set `VITE_API_BASE_URL` in `.env` to the backend API base URL (see
+`.env.example`) and start the backend before running the frontend. Staff sign-in
+requires an operator-provisioned email and password plus the current
+six-digit authenticator code. No demo credentials or MFA bypass are provided.
+The access token is kept in memory and the refresh token is stored in an
+HTTP-only cookie.
+
 This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
 
 Currently, two official plugins are available:

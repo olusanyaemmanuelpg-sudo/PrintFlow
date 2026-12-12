@@ -17,11 +17,19 @@
 
 1. Copy `.env.example` to `.env`; set `DATABASE_URL`, a random 32-byte
    `JWT_ACCESS_SECRET`, a base64-encoded 32-byte `DELIVERY_CODE_ENCRYPTION_KEY`,
-   and your Message Central credentials. Generate the encryption key with
-   `openssl rand -base64 32`.
+   a base64-encoded 32-byte `STAFF_MFA_ENCRYPTION_KEY`, and your Message
+   Central credentials. Generate encryption keys with `openssl rand -base64 32`.
 2. Create the PostgreSQL database named in `DATABASE_URL`.
 3. Run `npm run db:migrate`.
 4. Start the API with `npm run dev`; production uses `npm start`.
+
+Provision staff accounts through the operator-only
+`npm run db:provision-staff` command with `STAFF_FULL_NAME`, `STAFF_EMAIL`, and
+`STAFF_PASSWORD` set in the environment. The command creates a staff account
+with an authenticator factor and prints its enrollment URI once. Deliver that
+URI to the staff member over a secure channel; never commit it or share it in
+public hackathon materials. Staff receive access and refresh tokens only after
+successful password and authenticator-code verification.
 
 Set `MESSAGE_CENTRAL_AUTH_TOKEN` to the Auth Token from your Message Central
 dashboard. Keep it on the backend only; do not put it in frontend environment

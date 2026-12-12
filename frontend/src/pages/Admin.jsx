@@ -404,6 +404,8 @@ export function Admin({
 }) {
   const [tab, setTab] = useState('overview');
   const [selectedUserId, setSelectedUserId] = useState(null);
+  const [signOutError, setSignOutError] = useState('');
+  const [signingOut, setSigningOut] = useState(false);
   const selectedUser = useMemo(
     () => users.find((user) => user.id === selectedUserId),
     [users, selectedUserId],
@@ -426,7 +428,28 @@ export function Admin({
                 <h2>Admin dashboard</h2>
                 <p className="mute">Signed in as {staff.name}, {staff.role}</p>
               </div>
-              <button className="btn ghost admin-signout" onClick={onSignOut}>Sign out</button>
+              <div>
+                <button
+                  className="btn ghost admin-signout"
+                  disabled={signingOut}
+                  onClick={async () => {
+                    setSignOutError('');
+                    setSigningOut(true);
+                    try {
+                      await onSignOut();
+                    } catch {
+                      setSignOutError('Could not sign out. Please try again.');
+                    } finally {
+                      setSigningOut(false);
+                    }
+                  }}
+                >
+                  {signingOut ? 'Signing out…' : 'Sign out'}
+                </button>
+                {signOutError && (
+                  <p className="er" role="alert">{signOutError}</p>
+                )}
+              </div>
             </header>
             <div className="admin-demo-notice">
               <strong>Prototype data</strong>

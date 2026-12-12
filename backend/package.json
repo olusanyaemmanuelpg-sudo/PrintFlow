@@ -7,6 +7,7 @@
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
     "db:migrate": "node src/database/migrate.js",
+    "db:provision-staff": "node src/database/provisionStaff.js",
     "test": "node --test"
   },
   "keywords": [],

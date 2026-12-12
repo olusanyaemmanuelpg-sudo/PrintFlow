@@ -2,12 +2,20 @@ const { pool } = require('../database/pool');
 
 async function createWithRefreshToken(
   client,
-  { sessionId, userId, expiresAt, userAgent, refreshTokenHash },
+  {
+    sessionId,
+    userId,
+    expiresAt,
+    userAgent,
+    refreshTokenHash,
+    mfaVerifiedAt = null,
+  },
 ) {
   await client.query(
-    `INSERT INTO auth_sessions (id, user_id, expires_at, user_agent)
-     VALUES ($1, $2, $3, $4)`,
-    [sessionId, userId, expiresAt, userAgent],
+    `INSERT INTO auth_sessions (
+       id, user_id, expires_at, user_agent, mfa_verified_at
+     ) VALUES ($1, $2, $3, $4, $5)`,
+    [sessionId, userId, expiresAt, userAgent, mfaVerifiedAt],
   );
   await storeRefreshToken(client, sessionId, refreshTokenHash, expiresAt);
 }
@@ -16,7 +24,7 @@ async function findRefreshTokenForUpdate(client, tokenHash) {
   const result = await client.query(
     `SELECT rt.id AS token_id, rt.expires_at AS token_expires_at, rt.used_at,
             s.id AS session_id, s.user_id, s.expires_at AS session_expires_at,
-            s.revoked_at, u.phone_verified_at
+            s.revoked_at, s.mfa_verified_at, u.phone_verified_at
        FROM refresh_tokens rt
        JOIN auth_sessions s ON s.id = rt.session_id
        JOIN users u ON u.id = s.user_id
