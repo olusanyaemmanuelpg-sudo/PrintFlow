@@ -16,21 +16,23 @@ and delivery workflows.
 ### 1.1 Current implementation baseline
 
 The repository contains a React 19 + Vite 8 frontend and a separate Express
-backend with PostgreSQL migrations and initial authentication/account
-endpoints. The frontend has no integrated API client or server-backed session,
-and payment is not integrated. The available prototype routes cover:
+backend with PostgreSQL migrations and API-backed authentication, shop
+operations, rider operations, uploads, applications, quotes, unpaid orders,
+tracking, and support reports. Payment is not integrated. Remaining prototype
+areas include the home-page shop comparisons and admin user/order analytics.
+The current state is:
 
 | Route | Prototype behavior | Backend required |
 | --- | --- | --- |
-| `home` | Hard-coded shop names, prices, ratings, queues, fees, and navigation. | Approved public shop records and server-calculated shop comparisons. |
-| `order` | Browser file-name selection and client-side print/binding/delivery totals. | Private uploads, page metadata, immutable server quotes, order creation, and provider checkout. |
-| `ticket` | Fixed `PF-0187` ticket, decorative QR, fixed rider, static map, fixed delivery code `4821`, and local support report. | Authorized ticket payload, persisted order events, render the owner-only tracking API on a real map, support records, and QR validation. |
-| `vendor` | Local order queue, status stages, prices, delivery model, and online toggle. | Shop membership, persisted prices/availability, shop-scoped orders, and validated transitions. |
+| `home` | Sample shop comparisons and navigation. | Replace remaining sample values with live server quote comparisons. |
+| `order` | Private uploads are ClamAV-scanned; quotes and unpaid orders are server-backed. | Integrate provider checkout only after payment policy and provider selection. |
+| `ticket` | Owner-authorized order details/events, location polling, and persistent support reports; QR is unavailable. | Add QR validation and staff support handling. |
+| `vendor` | Shop membership, versioned prices/availability, shop-scoped orders, and authorized transitions use the API. | Integrate payment-backed fulfillment and delivery handoff. |
 | `rider` | Local availability, fixed offers/job, fixed earnings, static map, and demo code `4821`. | Replace the mock page with the rider APIs; rider role is the approval gate, and the backend enforces online status, exclusive claims, location consent/retention, and ledger accounting. |
-| `login` | Staff sign-in uses backend password + TOTP; student sign-in and fixed registration OTP `1234` remain frontend demos. | Connect student login/registration and phone verification to the backend. |
-| `forgot-password` / `reset-password` | Frontend remains UI-only; backend sends reset OTPs to verified phones and revokes sessions after reset. | Connect forms, configure Termii, and test the complete SMS reset flow. |
-| `apply-rider` / `apply-shop` | Browser-only application and role status. | Private evidence uploads, application history, staff review, and transactional role grants. |
-| `staff` / `admin` | Staff sign-in uses backend MFA; sample users/orders and browser-only application changes remain. | Scoped permissions, server aggregates, protected records, and audit events. |
+| `login` | Student and staff sign-in use backend password flows; staff require TOTP and registration uses Message Central OTP. | Confirm production SMS setup and MFA recovery. |
+| `forgot-password` / `reset-password` | Forms call backend SMS OTP routes and session revocation. | Test production SMS delivery and operational recovery. |
+| `apply-rider` / `apply-shop` | Private scanned evidence, policy acceptance, applications, staff decisions, and role grants are persistent. | Add withdrawal/aging policy and scoped reviewer permissions. |
+| `staff` / `admin` | Staff sign-in uses MFA; application review is live; user/order records and analytics remain samples. | Add live admin records, scoped permissions, and audit coverage. |
 | `account` | Browser-only user and role state; backend profile endpoints exist. | Connect profile and sign-out actions to `/api/v1/me` and the auth API; enforce permissions server-side. |
 
 The `Novac` label and checkout sheet in the frontend are a design prototype
@@ -38,6 +40,12 @@ only. Novac must not be treated as a live integration until a provider is
 selected and sandbox/backend contracts are approved. Likewise, fixed QR,
 OTP/MFA, order, and delivery-code values must be removed before real accounts
 or production data are enabled.
+
+Current implementation notes: authenticated users can create quotes and
+unpaid orders, and the frontend does not attempt payment. Upload completion
+requires a configured ClamAV scanner and fails closed if it is unavailable.
+Application evidence is retained while pending and for seven days after a
+decision; unattached uploads expire after seven days.
 
 ## 2. PostgreSQL requirement
 
@@ -132,12 +140,10 @@ contain database credentials, payment secrets, or staff secrets.
 
 Email and password remain the login credentials; the phone is used for
 verification and password recovery. Store Nigerian phone numbers in E.164
-format. Generate six-digit codes with a cryptographically secure random
-generator, store only an HMAC hash, expire them after 10 minutes, allow at most
-five attempts, and enforce a 60-second resend cooldown and five sends per
-phone per hour. Use Termii's transactional DND route for OTP messages; the
-provider account must have DND messaging enabled. Never expose OTPs in API
-responses or logs.
+format. Message Central generates and validates six-digit verification codes; the
+backend stores provider verification IDs, not the OTPs. Configure the
+Message Central account for Nigerian delivery and verify its live delivery
+settings before launch. Never expose OTPs in API responses or logs.
 
 Hash passwords with Argon2id (or the organization-approved password-hashing
 algorithm); never store plaintext or reversible passwords. Do not treat the
@@ -153,6 +159,7 @@ migration.
 | Method and path | Purpose |
 | --- | --- |
 | `GET /api/v1/shops` | List active, approved, online shops with public location/rating data. |
+| `GET /api/v1/shops/me` | List shops managed by the authenticated shop owner. |
 | `GET /api/v1/shops/{shopId}` | Show a public shop profile. |
 | `GET /api/v1/shops/{shopId}/prices` | Return the shop's current supported prices and delivery options. |
 | `PUT /api/v1/shops/{shopId}/prices` | Shop owner updates prices; require ownership and validate non-negative values. |
@@ -168,18 +175,27 @@ an expired quote or a changed price and ask the client to obtain a new quote.
 | Method and path | Purpose |
 | --- | --- |
 | `POST /api/v1/uploads` | Request a short-lived, restricted upload URL and create a pending upload record. |
-| `POST /api/v1/uploads/{uploadId}/complete` | Confirm upload completion; validate size/type and schedule malware scanning. |
-| `GET /api/v1/orders` | List the caller's orders, or shop orders for an authorized shop member. |
-| `POST /api/v1/orders` | Create an order from a verified upload and valid quote. Require an idempotency key. |
+| `POST /api/v1/uploads/{uploadId}/complete` | Confirm upload completion and synchronously scan with configured ClamAV; scanner failure blocks use. |
+| `GET /api/v1/orders` | List the authenticated user's orders with cursor pagination. |
+| `POST /api/v1/orders` | Create an unpaid order from a scan-clean upload and current quote. Require an idempotency key. |
 | `GET /api/v1/orders/{orderId}` | Return authorized order details and current status. |
-| `POST /api/v1/orders/{orderId}/cancel` | Cancel only when the state and payment policy allow it. |
-| `POST /api/v1/orders/{orderId}/checkout` | Create a provider checkout session for an eligible unpaid order. |
 | `GET /api/v1/orders/{orderId}/events` | Read order status history; optional SSE/WebSocket can provide live updates. |
+| `GET /api/v1/orders/{orderId}/tracking` | Return the fresh rider location to the order owner only. |
+| `POST /api/v1/orders/{orderId}/reports` | Create a persistent owner support report. |
+| `GET /api/v1/orders/{orderId}/reports` | List the order owner's support reports. |
+
+`POST /api/v1/quotes` calculates a 15-minute quote from the current shop price
+version, the uploaded document, page count, print options, and destination.
+The client supplies print specifications, never monetary totals. The page
+count is currently customer-entered and therefore must be verified operationally
+before fulfillment.
 
 Files should be private, encrypted at rest, size-limited, type-checked by
 content (not only extension), malware-scanned, and served through short-lived
-signed URLs after authorization. Apply a documented retention policy, including
-automatic deletion after collection or the defined expiry period.
+signed URLs after authorization. Current scanning uses ClamAV synchronously;
+content-based MIME validation remains required. Unattached uploads expire after
+seven days. Application evidence is retained while pending and for seven days
+after a decision.
 
 ### Payments
 

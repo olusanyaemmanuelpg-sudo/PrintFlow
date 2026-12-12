@@ -8,12 +8,13 @@ It is ordered by dependency: decisions and infrastructure first, then identity
 and data ownership, then marketplace transactions, and finally operational
 readiness.
 
-The current site is a UI prototype. Most state is in React memory; reloading
-the app loses it. Student login, OTP enrollment, admin verification, checkout,
-payment, orders, prices, rider UI/location display, and application decisions
-are demos. The backend now has staff TOTP and rider tracking APIs.
-Do not process real personal documents or payments until the relevant phases
-and launch gates below are complete.
+The current site combines working API-backed flows with remaining prototypes.
+Authentication, shop discovery/prices, scanned uploads, applications and staff
+decisions, server quotes/unpaid orders, vendor operations, ticket tracking, and
+support reports now use the backend. Payment, QR tickets, admin user/order
+management, staff support handling, and some rider UI behavior remain
+incomplete. Do not process real payments until the relevant launch gates below
+are complete.
 
 For detailed API shapes, database entities, PostgreSQL concurrency rules, and
 security principles, see [Backend and Data Requirements](./backend-technical-requirements.md).
@@ -21,20 +22,21 @@ security principles, see [Backend and Data Requirements](./backend-technical-req
 ## Current repository status
 
 The repository currently contains React 19 and Vite 8 frontend code. It does
-not yet contain a production-ready marketplace service, object-storage
-integration, background worker, or payment integration. A separate Express
-backend now includes PostgreSQL migrations, authentication, and initial shop,
-rider, upload, and order lookup APIs.
+not yet contain a production-ready marketplace or payment service, nor a
+general-purpose background worker. The Express backend includes PostgreSQL
+migrations, private object storage, a synchronous ClamAV scanner, application
+review, shop operations, quotes, unpaid order creation, rider APIs, and
+owner-authorized ticket tracking.
 
 | Area | Existing implementation | Required next step |
 | --- | --- | --- |
-| Navigation and account state | Hash routes and React state; protected-route and role checks run in the browser. | Connect frontend state to backend sessions and `/api/v1/me`; enforce permissions server-side. |
-| Authentication | Backend supports email/password, phone OTP verification, SMS password reset, profile updates, access tokens, refresh sessions, and staff TOTP. Staff frontend login is connected; student sign-in and OTP remain demos. | Integrate student auth, configure production SMS, add MFA recovery and scoped staff permissions. |
-| Shop/order flow | Hard-coded shops/prices and browser-calculated totals. | Private upload, server quote, persisted order, payment evidence, and status history. |
-| Shop dashboard | Local sample queue, prices, online state, and status buttons. | Shop-scoped API, persisted prices/availability, and conditional transitions. |
-| Rider flow | Backend now enforces rider-role approval, online eligibility, one active atomic claim, per-job location consent, rate-limited latest-point tracking, expiry, and a rider earnings/payout ledger. Frontend offers, earnings, code, and map remain demos. | Wire rider UI to APIs, render owner-only tracking on a real map, schedule location cleanup, and test PostgreSQL claim/payout races. |
-| Admin | Sample users/orders and browser-only application decisions. | Staff permissions, application state, audit events, paginated records, and server analytics. |
-| Ticket/support | Fixed order data and decorative QR; support choice is local. | Authorized real order payload, QR verification, live status, and support ticket records. |
+| Navigation and account state | Sessions and `/api/v1/me` restore account roles; route guards are client-side presentation. | Continue enforcing all access through API authorization. |
+| Authentication | Email/password, phone OTP, password reset, profile, refresh sessions, and staff TOTP are API-backed. | Confirm live SMS setup, MFA recovery, and scoped staff permissions. |
+| Shop/order flow | Private uploads are scanned; quotes and unpaid orders are server-backed. | Integrate verified payments before any shop fulfillment. |
+| Shop dashboard | Shop-scoped orders, versioned prices, availability, metrics, and transitions use APIs. | Add richer order detail and delivery handoff integration. |
+| Rider flow | Backend enforces approval, online eligibility, atomic claims, consented location, and ledger-backed earnings. | Finish rider UI availability/consent/recovery, schedule cleanup, and run PostgreSQL race tests. |
+| Admin | Application submissions/review and role grants are persistent and audited; users/orders/analytics remain sample data. | Implement staff scopes, live admin records, pagination, and server analytics. |
+| Ticket/support | Owner-authorized order status/events, tracking, and support reports are API-backed; map rendering requires a Google Maps key. | Add QR validation and staff support handling. |
 
 The `Novac` checkout copy is an interface mock, not a confirmed or integrated
 payment implementation. Selection of an NGN provider, including Novac, is a
@@ -59,14 +61,14 @@ React state.
 | Page/area | What the prototype shows | What must become real |
 | --- | --- | --- |
 | Home | Sample shops/prices and links to ordering, applications, and staff login. | Public shop data, real prices/availability, accurate links and policies. |
-| Order | File picker, print options, shop comparison, summary, mock checkout. | Secure upload, server quote, persisted order, provider checkout, verified payment. |
-| Ticket | QR-like graphic, sample order number, progress, delivery code/map, report form. Backend exposes fresh tracking points only to the order owner. | Real ticket/order ID and session integration; render the tracking API on a real map, scannable ticket, and support record. |
-| Shop dashboard | Sample orders, local status buttons, local prices and online toggle. | Shop-scoped data, persisted prices/status, authorized order transitions and reporting. |
+| Order | Private upload and server quote/order flow; payment is deliberately unavailable. | Provider checkout and verified payment before fulfillment. |
+| Ticket | Owner-authorized order details/events, location polling, and persistent support reports; QR is unavailable. | Signed/opaque QR validation and staff handling of reports. |
+| Shop dashboard | Shop-scoped data, persisted prices/status, and authorized transitions. | Delivery handoff integration and payment-backed fulfillment. |
 | Rider app | Sample offers/job, local availability, demo delivery code and static map. Backend now supports availability, atomic claims, consented location, completion, and ledger APIs. | Connect the UI and browser geolocation to the backend; add map rendering and schedule `npm run db:cleanup-rider-locations` hourly. |
-| Sign in / account creation | Frontend accepts client-side identity; registration OTP is fixed/demo. Backend auth routes are available. | Connect UI to email/password endpoints and verify phone OTP by Termii SMS; remove demo sign-in and fixed codes. |
-| Forgot/reset password | Frontend is UI-only; backend has generic reset request and SMS OTP reset endpoints. | Connect forms, configure Termii, and test that reset codes are single-use and sessions are revoked. |
-| Account / applications | Local roles and application state. | Persistent role grants, application uploads, status history, server-side role checks. |
-| Staff login / admin review | Backend staff MFA login; sample applicants and local decisions. | Staff permission scopes, audited decisions and protected document access. |
+| Sign in / account creation | Student and staff auth are API-backed; registration uses Message Central OTP. | Confirm live Message Central setup and operational recovery. |
+| Forgot/reset password | Forms call backend SMS OTP endpoints. | Test production SMS delivery and reset/session-revocation behavior. |
+| Account / applications | Applications, evidence, status, and approval role grants are persistent. | Add withdrawal/review aging policy if required. |
+| Staff login / admin review | Staff MFA and application decisions are API-backed; evidence access is signed and audited. | Add scoped staff permissions and live user/order review tools. |
 
 ## Implementation order
 
@@ -80,7 +82,7 @@ model and payment flow:
 - Choose backend framework/runtime and worker technology. Keep the React client
   separate from server and database credentials.
 - Use the implemented first-party email/password account flow and Nigerian
-  phone verification/recovery by SMS through Termii; confirm any additional
+  phone verification/recovery by SMS through Message Central; confirm any additional
   OAU eligibility or identity checks before launch.
 - Choose an NGN-capable payment provider, settlement model, refund/dispute
   owner, platform fees, and rider/shop payout handling.
@@ -153,18 +155,17 @@ non-staff sessions.
 ### Phase 3 — Make sign-in, registration, and password recovery real
 
 - Connect the sign-in and create-account forms to the backend.
-- Replace the fixed registration OTP with the backend's expiring, single-use
-  SMS code flow. Configure Termii's approved sender ID and transactional DND
-  route; the DND feature must be enabled for the Termii account.
+- Implemented: registration and password recovery use backend-issued
+  Message Central verification challenges. Configure and verify the production
+  Message Central account and delivery settings before launch.
 - Connect `POST /api/v1/auth/password/forgot` and
   `POST /api/v1/auth/password/reset`; reset codes are sent to the verified
   phone, expire after 10 minutes, have a five-attempt limit, and revoke active
   sessions after a successful reset.
 - Connect profile updates to `PATCH /api/v1/me`; changing the phone requires
   successful OTP verification before the new number becomes active.
-- Update [PasswordRecovery.jsx](../src/PasswordRecovery.jsx) to call the API.
-  Remove the demo reset bypass and only show success after the backend confirms
-  the reset.
+- Implemented: password recovery calls the API and only reports success after
+  the backend confirms the reset.
 - Ensure password inputs have appropriate autocomplete attributes and errors
   do not disclose account status.
 
@@ -175,20 +176,18 @@ text; old sessions are revoked as specified.
 
 ### Phase 4 — Applications, review, and role grants
 
-- Implement shop/rider application endpoints and PostgreSQL state history.
-- Upload ID/selfie/shop evidence to private storage using restricted
-  short-lived upload URLs; scan and validate files.
-- Persist application status, submitted fields, reviewer, timestamps, decision
-  reason, and evidence retention policy.
-- Implement admin list/detail/decision APIs with scoped permissions and audit
-  events.
-- Enforce required verification checks server-side before approval.
-- On approval, grant the appropriate `shop_owner` or `rider` role in the same
-  transaction as the decision. Reject/withdrawal must not grant access.
-- Replace sample applicants and global client role changes in
-  [Admin.jsx](../src/Admin.jsx), [Apply.jsx](../src/Apply.jsx),
-  [Account.jsx](../src/Account.jsx), and [App.jsx](../src/App.jsx) with API
-  data.
+- Implemented: shop/rider application APIs and PostgreSQL state.
+- Implemented: private evidence uploads scanned through ClamAV before they can
+  be attached; pending evidence is retained until decision and deleted seven
+  days after a decision.
+- Implemented: staff-MFA-protected application listing/decisions and audit
+  records for decisions and evidence access.
+- Implemented: approval grants the `shop_owner` or `rider` role and approves a
+  shop in the same transaction. Rejection does not grant access.
+- Implemented: Apply and Admin application views use the API and require
+  acceptance of [the application policy](../frontend/public/application-policy.html).
+- Still required before launch: scoped staff permissions, staff invitations,
+  application withdrawal/aging rules, and broader audit review.
 - Ensure approving one person's application never changes another user's role.
 
 **Acceptance checks:** only the assigned reviewer can decide applications;
@@ -197,18 +196,14 @@ data; rejected users cannot enter shop/rider APIs.
 
 ### Phase 5 — Shops, prices, and quote calculation
 
-- Implement public approved-shop directory, shop detail, price list, and
-  availability endpoints.
-- Implement shop-owner price updates with validation, version history, and
-  authorization.
-- Store monetary amounts as integer minor units (kobo) and currency as NGN.
-- Implement server-side quote calculation for print type, paper size, copies,
-  binding, fulfillment, delivery destination, and shop pricing version.
-- Store an expiring quote with itemized prices. The frontend must display the
-  server quote; it must not calculate the payable amount as authority.
-- Replace local sample comparisons in [Home.jsx](../src/Home.jsx),
-  [components.jsx](../src/components.jsx), [Order.jsx](../src/Order.jsx), and
-  [Vendor.jsx](../src/Vendor.jsx).
+- Implemented: approved-shop directory, shop-owner price/availability APIs,
+  versioned prices, dashboard, and authorized order transitions.
+- Implemented: server-calculated, 15-minute quotes with itemized kobo values
+  and price-version checks. Order displays server quotes as authoritative.
+- Implemented: Vendor dashboard uses live shop API data. Home still contains
+  sample shop comparisons and is not authoritative.
+- Product assumption to confirm: quotes currently use the existing supported
+  size multipliers, delivery-fee table, and user-entered page count.
 
 **Acceptance checks:** a changed/tampered browser total is ignored; expired
 quotes cannot be checked out; an order retains the exact price version used
@@ -216,18 +211,16 @@ when it was placed.
 
 ### Phase 6 — Secure upload and order lifecycle
 
-- Implement upload-initiation/completion APIs with file size/type limits,
-  content sniffing, malware scanning, and private storage.
-- Persist document metadata, scan result, owner, expiry, and deletion state.
-- Implement order creation from a verified upload and valid quote; require an
-  idempotency key.
-- Design and enforce valid order state transitions on the backend, including
-  cancellation and failure cases.
-- Store append-only order status events with actor, timestamp, and reason.
-- Grant document access only to the student and authorized shop handling that
-  order; use short-lived signed downloads.
-- Replace sample order data and file-name-only behavior in Order, Ticket,
-  Vendor, and Rider screens.
+- Implemented: upload initiation/completion, private storage, size/type
+  limits, synchronous ClamAV scanning, and fail-closed behavior.
+- Implemented: seven-day upload expiry and cleanup command; application
+  evidence is retained until decision and for seven days afterward.
+- Implemented: quote-backed unpaid order creation with idempotency, student
+  order listing, owner-only events/tracking, and support reports.
+- Still required: content-based MIME validation, payment/cancellation policy,
+  payment-backed transitions, and delivery job creation/handoff integration.
+- Order, Ticket, and Vendor are connected to the APIs; rider UI still needs
+  complete availability/consent/recovery integration.
 
 **Acceptance checks:** no unscanned/unauthorized document can be downloaded;
 repeated order-create request with same key does not create duplicates; invalid
@@ -298,10 +291,10 @@ consume the owner-only tracking endpoint and use a real map provider.
   ticket-sharing mechanism.
 - Replace the decorative QR pattern with a real, signed/opaque ticket payload
   that contains no sensitive information. Validate scans server-side.
-- Implement order event history and live updates via SSE/WebSocket or bounded
-  polling.
-- Implement support/report endpoint with category, order, actor, status, and
-  timestamps; add staff handling and audit history.
+- Implemented: owner-authorized order event history, bounded tracking polling,
+  and persistent owner support reports.
+- Still required: staff support queue/handling, audit history for support
+  actions, and QR validation.
 - Send email/SMS/in-app notifications for verification, order/payment
   progress, delivery, application decisions, password reset, and support.
 - Use outbox + retryable workers so a notification failure does not roll back

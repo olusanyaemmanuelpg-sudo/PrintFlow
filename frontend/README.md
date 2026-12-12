@@ -12,7 +12,15 @@ actions, and owner-authorized order lookup (for example
 operator-provisioned email and password plus the current six-digit
 authenticator code.
 
-The backend currently has no API for creating quotes/orders, Novac payments,
-role applications, owner-specific shop dashboard discovery, or admin
-user/order/application listings. The frontend does not report those prototype
-flows as successful.
+Applications, staff application review, server-calculated quotes, unpaid order
+creation, the shop dashboard, order history/tracking, and support reports use
+the backend API. Uploads require a reachable ClamAV `clamd` service; the API
+fails closed if the scanner is unavailable. Schedule the backend's
+`npm run db:cleanup-uploads` at least daily.
+
+Payment/checkout, QR tickets, admin user/order listings, and staff support
+handling are not implemented. Orders are explicitly unpaid and shops must not
+begin fulfillment. Set `VITE_GOOGLE_MAPS_API_KEY` to render ticket tracking on
+Google Maps; the map provider receives the coordinates displayed on the ticket
+and may charge for usage. Without the key, the ticket displays the latest
+authorized coordinates without loading a third-party map.

@@ -17,8 +17,10 @@
 
 1. Copy `.env.example` to `.env`; set `DATABASE_URL`, a random 32-byte
    `JWT_ACCESS_SECRET`, a base64-encoded 32-byte `DELIVERY_CODE_ENCRYPTION_KEY`,
-   a base64-encoded 32-byte `STAFF_MFA_ENCRYPTION_KEY`, and your Message
-   Central credentials. Generate encryption keys with `openssl rand -base64 32`.
+   a base64-encoded 32-byte `STAFF_MFA_ENCRYPTION_KEY`, Message Central
+   credentials, and a reachable ClamAV `clamd` service configured by
+   `CLAMAV_HOST` and `CLAMAV_PORT`. Generate encryption keys with
+   `openssl rand -base64 32`.
 2. Create the PostgreSQL database named in `DATABASE_URL`.
 3. Run `npm run db:migrate`.
 4. Start the API with `npm run dev`; production uses `npm start`.
@@ -42,6 +44,14 @@ Use the Message Central Test Pad to confirm the account can deliver to your
 Nigerian number, then ensure the account has sufficient balance for real
 verification messages. A successful test does not guarantee delivery on every
 carrier or recipient number.
+
+Uploads are scanned synchronously over ClamAV's `clamd` INSTREAM protocol before
+they become quoteable or downloadable. Configure the daemon's stream limit to
+at least 25 MiB. If the scanner is unavailable, the upload remains pending and
+the API fails closed; do not mark it clean manually. Infected or size-mismatched
+objects are rejected. Schedule `npm run db:cleanup-uploads` at least daily to
+delete expired objects. New uploads expire after seven days; application
+evidence is extended to seven days after a staff decision.
 
 ## Authentication routes
 
@@ -96,6 +106,15 @@ record an external payout using `POST /api/v1/riders/:riderId/payouts` with
 `amount_kobo` and a unique payout `reference`; the endpoint records and
 reconciles an already-sent payout but does not transfer funds. Read the
 resulting balance and history summary from `GET /api/v1/riders/me/earnings`.
+
+Applications are submitted at `POST /api/v1/applications/riders` and
+`POST /api/v1/applications/shops`; staff review is protected by staff MFA and
+available under `/api/v1/admin/applications`. Approval grants the role and, for
+shop applications, approves the associated shop in the same transaction.
+Server-side quotes use `POST /api/v1/quotes`; authenticated students create
+unpaid orders with `POST /api/v1/orders` and an `Idempotency-Key`. Payment is
+not implemented, and these orders must not be fulfilled until a verified
+payment integration exists.
 
 Run the rider PostgreSQL race/privacy test after migrations with
 `RUN_POSTGRES_INTEGRATION=1 node --test tests/integration/riderPostgres.test.js`
