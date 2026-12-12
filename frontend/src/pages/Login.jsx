@@ -1,10 +1,13 @@
-import { useState } from 'react'
+import { useState } from 'react';
+import { apiRequest, setAccessToken } from '../api.js';
 
 export function Login({ next, onSignIn }) {
   const [step, setStep] = useState('in');
-  const [error, setError] = useState(false);
-  const [createName, setCreateName] = useState('');
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [createEmail, setCreateEmail] = useState('');
+  const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
   const names = {
     order: 'place your order',
@@ -14,19 +17,85 @@ export function Login({ next, onSignIn }) {
     'apply-rider': 'apply as a rider',
     'apply-shop': 'list your shop',
   };
-  const submit = (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.currentTarget);
-    if (step === 'up') {
-      setCreateName(fd.get('name'));
-      setCreateEmail(fd.get('email'));
-      setStep('otp');
-    } else if (step === 'in') {
-      onSignIn(fd.get('email'), createName);
-    } else if (code === '1234')
-      onSignIn(createEmail || 'student@oauife.edu.ng', createName || 'Student');
-    else setError(true);
+
+  const submit = async (event) => {
+    event.preventDefault();
+    setError('');
+    setMessage('');
+    setSubmitting(true);
+    const formData = new FormData(event.currentTarget);
+
+    try {
+      if (step === 'up') {
+        const registrationPhone = String(formData.get('phone'));
+        await apiRequest('/auth/register', {
+          method: 'POST',
+          auth: false,
+          body: JSON.stringify({
+            fullName: formData.get('name'),
+            email: formData.get('email'),
+            phone: registrationPhone,
+            matricNumber: formData.get('matricNumber'),
+            password: formData.get('password'),
+          }),
+        });
+        setCreateEmail(String(formData.get('email')));
+        setPhone(registrationPhone);
+        setStep('otp');
+        setMessage('A six-digit verification code was sent to your phone.');
+      } else if (step === 'otp') {
+        await apiRequest('/auth/verify-phone', {
+          method: 'POST',
+          auth: false,
+          body: JSON.stringify({ phone, code }),
+        });
+        setStep('in');
+        setMessage('Phone verified. Sign in with your email and password.');
+      } else {
+        const result = await apiRequest('/auth/login', {
+          method: 'POST',
+          auth: false,
+          body: JSON.stringify({
+            email: formData.get('email'),
+            password: formData.get('password'),
+          }),
+        });
+        setAccessToken(result.access_token);
+        await onSignIn(result.user);
+      }
+    } catch (submitError) {
+      setError(
+        submitError instanceof Error
+          ? submitError.message
+          : 'The request could not be completed. Please try again.',
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
+
+  const resendCode = async () => {
+    setError('');
+    setMessage('');
+    setSubmitting(true);
+    try {
+      await apiRequest('/auth/verify-phone/resend', {
+        method: 'POST',
+        auth: false,
+        body: JSON.stringify({ phone }),
+      });
+      setMessage('If your account is awaiting verification, a new code was sent.');
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : 'Could not resend the code. Please try again.',
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <section className="view on" id="v-login">
       <div className="pg">
@@ -47,14 +116,22 @@ export function Login({ next, onSignIn }) {
                 <button
                   type="button"
                   className={step === 'in' ? 'on' : ''}
-                  onClick={() => setStep('in')}
+                  onClick={() => {
+                    setStep('in');
+                    setError('');
+                    setMessage('');
+                  }}
                 >
                   Sign in
                 </button>
                 <button
                   type="button"
                   className={step === 'up' ? 'on' : ''}
-                  onClick={() => setStep('up')}
+                  onClick={() => {
+                    setStep('up');
+                    setError('');
+                    setMessage('');
+                  }}
                 >
                   Create account
                 </button>
@@ -64,24 +141,33 @@ export function Login({ next, onSignIn }) {
               {step === 'otp' && (
                 <>
                   <p className="mute" style={{ marginBottom: '12px' }}>
-                    We sent a 4-digit code to your email and phone. Demo code:
-                    1234.
+                    Enter the six-digit verification code sent to {phone}.
                   </p>
                   <input
                     className="cin"
                     inputMode="numeric"
-                    maxLength="4"
-                    placeholder="••••"
+                    autoComplete="one-time-code"
+                    pattern="[0-9]{6}"
+                    maxLength={6}
+                    placeholder="••••••"
                     value={code}
-                    onChange={(e) => setCode(e.target.value)}
-                    aria-label="Verification code"
+                    onChange={(event) =>
+                      setCode(event.target.value.replace(/\D/g, '').slice(0, 6))
+                    }
+                    aria-label="Six-digit verification code"
+                    required
                   />
-                  {error && (
-                    <p className="er">
-                      That code is wrong. Check your messages and try again.
-                    </p>
-                  )}
-                  <button className="btn w">Verify and continue</button>
+                  <button className="btn w" disabled={submitting}>
+                    {submitting ? 'Verifying…' : 'Verify phone'}
+                  </button>
+                  <button
+                    className="lnk"
+                    type="button"
+                    onClick={resendCode}
+                    disabled={submitting}
+                  >
+                    Resend verification code
+                  </button>
                 </>
               )}
               {step === 'up' && (
@@ -92,6 +178,7 @@ export function Login({ next, onSignIn }) {
                       name="name"
                       type="text"
                       placeholder="As on your student ID"
+                      autoComplete="name"
                       required
                     />
                   </label>
@@ -101,26 +188,58 @@ export function Login({ next, onSignIn }) {
                       name="email"
                       type="email"
                       placeholder="Your OAU email"
+                      autoComplete="email"
                       required
                     />
                   </label>
                   <label>
                     Phone number
-                    <input type="tel" placeholder="080…" />
+                    <input
+                      name="phone"
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]{11}"
+                      maxLength={11}
+                      placeholder="080…"
+                      title="Enter exactly 11 digits."
+                      onInput={(event) => {
+                        event.currentTarget.value = event.currentTarget.value
+                          .replace(/\D/g, '')
+                          .slice(0, 11);
+                      }}
+                      required
+                    />
                   </label>
                   <label>
                     Matric number
-                    <input type="text" placeholder="e.g. CSC/2021/001" />
+                    <input
+                      name="matricNumber"
+                      type="text"
+                      placeholder="e.g. CSC/2023/110"
+                      pattern="[A-Z]{3}/[0-9]{4}/[0-9]{3}"
+                      maxLength={12}
+                      title="Use the format ABC/2023/110."
+                      onInput={(event) => {
+                        event.currentTarget.value =
+                          event.currentTarget.value.toUpperCase();
+                      }}
+                      required
+                    />
                   </label>
                   <label>
                     Password
                     <input
+                      name="password"
                       type="password"
+                      autoComplete="new-password"
+                      minLength={8}
                       placeholder="At least 8 characters"
                       required
                     />
                   </label>
-                  <button className="btn w">Create account</button>
+                  <button className="btn w" disabled={submitting}>
+                    {submitting ? 'Creating account…' : 'Create account'}
+                  </button>
                 </>
               )}
               {step === 'in' && (
@@ -131,23 +250,31 @@ export function Login({ next, onSignIn }) {
                       name="email"
                       type="email"
                       placeholder="Your OAU email"
+                      autoComplete="username"
+                      defaultValue={createEmail}
                       required
                     />
                   </label>
                   <label>
                     Password
                     <input
+                      name="password"
                       type="password"
+                      autoComplete="current-password"
                       placeholder="Your password"
                       required
                     />
                   </label>
-                  <button className="btn w">Sign in</button>
+                  <button className="btn w" disabled={submitting}>
+                    {submitting ? 'Signing in…' : 'Sign in'}
+                  </button>
                   <a className="lnk" href="#forgot-password">
                     Forgot your password?
                   </a>
                 </>
               )}
+              {message && <p className="ok" role="status">{message}</p>}
+              {error && <p className="er" role="alert">{error}</p>}
             </form>
           </div>
         </div>

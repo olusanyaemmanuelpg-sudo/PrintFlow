@@ -37,13 +37,19 @@ export function Seg({ dataKey, values, current, setSpecs }) {
   );
 }
 
-export function ShopList({ specs, selected, actionable, onSelect }) {
-  const totals = SHOPS.map((s) => total(s, specs)),
+export function ShopList({
+  specs,
+  selected,
+  actionable,
+  onSelect,
+  shops = SHOPS,
+}) {
+  const totals = shops.map((s) => total(s, specs)),
     mn = Math.min(...totals),
-    mt = Math.min(...SHOPS.map((s) => s.t));
+    mt = Math.min(...shops.filter((s) => Number.isFinite(s.t)).map((s) => s.t));
   return (
     <div className="shops">
-      {SHOPS.map((s, i) => {
+      {shops.map((s, i) => {
         const Tag = actionable ? 'button' : 'div';
         return (
           <Tag
@@ -55,11 +61,16 @@ export function ShopList({ specs, selected, actionable, onSelect }) {
             <span>
               <b>{s.n}</b>
               {totals[i] === mn && <span className="tag">Cheapest</span>}
-              {s.t === mt && <span className="tag f">Fastest</span>}
+              {Number.isFinite(s.t) && s.t === mt && (
+                <span className="tag f">Fastest</span>
+              )}
             </span>
             <span className="pr">{NAIRA(totals[i])}</span>
             <small>
-              {s.l}, rated {s.r}, {s.q} in queue, ready in about {s.t} min
+              {s.l}
+              {s.r ? `, rated ${s.r}` : ''}
+              {Number.isFinite(s.q) ? `, ${s.q} in queue` : ''}
+              {Number.isFinite(s.t) ? `, ready in about ${s.t} min` : ''}
             </small>
           </Tag>
         );

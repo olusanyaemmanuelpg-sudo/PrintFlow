@@ -45,7 +45,7 @@ carrier or recipient number.
 
 ## Authentication routes
 
-- `POST /api/v1/auth/register` — create a pending student account and send an OTP.
+- `POST /api/v1/auth/register` — create a pending student account and send an OTP. The JSON body requires `fullName`, `email`, `phone`, `matricNumber`, and `password`. `phone` must be exactly 11 ASCII digits in Nigerian national format; `matricNumber` must match `^[A-Z]{3}/[0-9]{4}/[0-9]{3}$`.
 - `POST /api/v1/auth/verify-phone` — verify a Nigerian phone using `phone` and `code`.
 - `POST /api/v1/auth/verify-phone/resend` — resend the phone verification OTP using `phone`; subject to the existing cooldown and hourly limit.
 - `POST /api/v1/auth/login` — return a short-lived access token and set an HttpOnly refresh cookie.
@@ -60,7 +60,9 @@ carrier or recipient number.
 
 Email and password remain the login credentials; the phone is used for
 verification and password recovery. Phone numbers are normalized to Nigerian
-E.164 format. Message Central generates and validates each OTP; the backend
+E.164 format after validating the exact 11-digit input. The matric number is
+stored uniquely and validated in both the API and database. Message Central
+generates and validates each OTP; the backend
 stores its verification ID, purpose, destination, attempts, and expiry, not the
 OTP itself. The application enforces a 60-second resend cooldown, up to five
 requests per phone per hour, and a five-attempt limit. OTP expiry uses the

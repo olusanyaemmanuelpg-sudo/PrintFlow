@@ -11,24 +11,29 @@ import Apply from './pages/Apply.jsx';
 import StaffLogin from './pages/StaffLogin.jsx';
 import Admin from './pages/Admin.jsx';
 import { ForgotPassword, ResetPassword } from './pages/PasswordRecovery.jsx';
-import { API_BASE_URL } from './api.js';
+import {
+  apiRequest,
+  refreshAccessToken,
+  setAccessToken,
+} from './api.js';
+
+const routeFromHash = () => {
+  const [hashRoute, query = ''] = (location.hash || '#home')
+    .slice(1)
+    .split('?');
+  const orderId = new URLSearchParams(query).get('orderId');
+  return hashRoute === 'ticket' && orderId
+    ? `ticket:${orderId}`
+    : hashRoute || 'home';
+};
 
 function App() {
-  const [route, setRoute] = useState((location.hash || '#home').slice(1)),
-    [paidSpecs, setPaidSpecs] = useState({
-      color: 1,
-      size: 'A4',
-      copies: 2,
-      bind: 'sp',
-      shop: 'moremi',
-      mode: 'del',
-      host: 'Angola Hall',
-      file: 'CSC 402 Seminar.pdf',
-    }),
+  const [route, setRoute] = useState(routeFromHash),
     [user, setUser] = useState(null),
+    [authReady, setAuthReady] = useState(false),
+    [authError, setAuthError] = useState(''),
     [next, setNext] = useState(''),
     [roles, setRoles] = useState({ rider: 'none', shop: 'none' }),
-    [shopName, setShopName] = useState(''),
     [staff, setStaff] = useState(null),
     [applications, setApplications] = useState([
       {
@@ -51,8 +56,54 @@ function App() {
       },
     ]);
   useEffect(() => {
+    let active = true;
+    const restoreSession = async () => {
+      try {
+        if (await refreshAccessToken()) {
+          const result = await apiRequest('/me');
+          if (active) {
+            if (result.user.roles.includes('staff')) {
+              setStaff({
+                name: result.user.fullName,
+                email: result.user.email,
+                role: 'Staff',
+              });
+            } else {
+              setUser(result.user);
+              setRoles({
+                rider: result.user.roles.includes('rider') ? 'approved' : 'none',
+                shop: result.user.roles.includes('shop_owner')
+                  ? 'approved'
+                  : 'none',
+              });
+            }
+          }
+        }
+      } catch {
+        setAccessToken(null);
+        if (active) {
+          setAuthError('Could not restore your session. Check your connection and sign in again.');
+        }
+      } finally {
+        if (active) setAuthReady(true);
+      }
+    };
+    restoreSession();
+    return () => {
+      active = false;
+    };
+  }, []);
+  useEffect(() => {
     const update = () => {
-      let v = (location.hash || '#home').slice(1) || 'home';
+      const [hashRoute, query = ''] = (location.hash || '#home')
+        .slice(1)
+        .split('?');
+      const orderId = new URLSearchParams(query).get('orderId');
+      let v = hashRoute || 'home';
+      if (!authReady) {
+        setRoute(v === 'ticket' && orderId ? `ticket:${orderId}` : v);
+        return;
+      }
       const protectedRoutes = [
         'order',
         'ticket',
@@ -63,7 +114,11 @@ function App() {
         'apply-shop',
       ];
       if (protectedRoutes.includes(v) && !user) {
-        setNext(v);
+        setNext(
+          v === 'ticket' && orderId
+            ? `ticket?orderId=${encodeURIComponent(orderId)}`
+            : v,
+        );
         v = 'login';
       }
       if (v === 'rider' && roles.rider !== 'approved')
@@ -96,55 +151,35 @@ function App() {
     update();
     window.addEventListener('hashchange', update);
     return () => window.removeEventListener('hashchange', update);
-  }, [user, roles, staff]);
-  const signIn = (email, name) => {
-    const nm = name || email.split('@')[0] || 'Student';
-    setUser({ name: nm.charAt(0).toUpperCase() + nm.slice(1), email });
+  }, [authReady, user, roles, staff]);
+  const signIn = async () => {
+    const result = await apiRequest('/me');
+    setAuthError('');
+    setUser(result.user);
+    setRoles({
+      rider: result.user.roles.includes('rider') ? 'approved' : 'none',
+      shop: result.user.roles.includes('shop_owner') ? 'approved' : 'none',
+    });
     const target = next || 'home';
     setNext('');
-    setRoute(target);
+    setRoute(target.split('?')[0]);
     location.hash = target;
   };
   const signOutStaff = async () => {
-    const response = await fetch(`${API_BASE_URL}/auth/logout`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${staff.accessToken}` },
-      credentials: 'include',
-    });
-    if (!response.ok) {
-      throw new Error('Could not sign out. Please try again.');
-    }
+    await apiRequest('/auth/logout', { method: 'POST' });
+    setAccessToken(null);
     setStaff(null);
     location.hash = 'staff';
   };
-  const submitApplication = (kind, name) => {
-    setRoles((r) => ({ ...r, [kind]: 'pending' }));
-    if (kind === 'shop') setShopName(name);
-    setApplications((q) => [
-      {
-        id: Date.now(),
-        type: kind,
-        name,
-        where: kind === 'shop' ? 'Near OAU campus' : 'Rider applicant',
-        description: kind === 'shop' ? 'Shop application' : 'Rider application',
-        status: 'pending',
-        checks: [false, false],
-      },
-      ...q,
-    ]);
-  };
-  useEffect(() => {
-    if (!staff) return;
-    setApplications((list) =>
-      list.map((q) => (q.status === 'pending' ? q : { ...q })),
-    );
-  }, [staff]);
   useEffect(() => {
     const id = setInterval(() => {}, 30000);
     return () => clearInterval(id);
   }, []);
-  const signOut = () => {
+  const signOut = async () => {
+    await apiRequest('/auth/logout', { method: 'POST' });
+    setAccessToken(null);
     setUser(null);
+    setRoles({ rider: 'none', shop: 'none' });
     location.hash = 'home';
   };
   const nav = [
@@ -152,6 +187,8 @@ function App() {
     ['order', '🖨️', 'Order'],
     ['ticket', '🎫', 'Ticket'],
   ];
+  const currentRoute = route.startsWith('ticket:') ? 'ticket' : route;
+  const ticketOrderId = route.startsWith('ticket:') ? route.slice(7) : '';
   return (
     <>
       <header className="top">
@@ -163,7 +200,7 @@ function App() {
                 key={v}
                 href={`#${v}`}
                 data-v={v}
-                className={route === v ? 'on' : ''}
+                className={currentRoute === v ? 'on' : ''}
               >
                 <i>{i}</i>
                 {label}
@@ -199,18 +236,14 @@ function App() {
         </div>
       </header>
       <main>
+        {authError && <p className="er" role="alert">{authError}</p>}
         {route === 'home' && <Home />}
-        {route === 'order' && (
-          <Order
-            onPaid={(specs) => {
-              setPaidSpecs(specs);
-              location.hash = 'ticket';
-            }}
-          />
+        {route === 'order' && <Order />}
+        {currentRoute === 'ticket' && (
+          <Ticket key={ticketOrderId} orderId={ticketOrderId} />
         )}
-        {route === 'ticket' && <Ticket paidSpecs={paidSpecs} />}
-        {route === 'vendor' && <Vendor shopName={shopName} />}{' '}
-        {route === 'rider' && <Rider userName={user?.name?.split(' ')[0]} />}{' '}
+        {route === 'vendor' && <Vendor />}{' '}
+        {route === 'rider' && <Rider userName={user?.fullName?.split(' ')[0]} />}{' '}
         {route === 'login' && <Login next={next} onSignIn={signIn} />}{' '}
         {route === 'forgot-password' && <ForgotPassword />}
         {route === 'reset-password' && <ResetPassword />}
@@ -220,14 +253,14 @@ function App() {
         {(route === 'apply-rider' || route === 'apply-shop') && (
           <Apply
             kind={route === 'apply-rider' ? 'rider' : 'shop'}
-            user={user || { name: 'Student' }}
+            user={user || { fullName: 'Student' }}
             roleStatus={roles[route === 'apply-rider' ? 'rider' : 'shop']}
-            onSubmit={submitApplication}
           />
         )}{' '}
         {route === 'staff' && (
           <StaffLogin
             onSignedIn={(staffUser) => {
+              setAccessToken(staffUser.accessToken);
               setStaff(staffUser);
               location.hash = 'admin';
             }}

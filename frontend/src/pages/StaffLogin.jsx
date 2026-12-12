@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { API_BASE_URL } from '../api.js';
+import { apiRequest, setAccessToken } from '../api.js';
 
 export function StaffLogin({ onSignedIn }) {
   const [error, setError] = useState('');
@@ -12,25 +12,20 @@ export function StaffLogin({ onSignedIn }) {
 
     const formData = new FormData(e.currentTarget);
     try {
-      const response = await fetch(`${API_BASE_URL}/auth/login`, {
+      const result = await apiRequest('/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
+        auth: false,
         body: JSON.stringify({
           email: formData.get('email'),
           password: formData.get('password'),
           mfaCode: formData.get('mfaCode'),
         }),
       });
-      const result = await response.json();
-
-      if (!response.ok) {
-        throw new Error(result.error?.message || 'Unable to sign in.');
-      }
       if (!result.access_token || !result.user?.fullName) {
         throw new Error('The server returned an invalid sign-in response.');
       }
 
+      setAccessToken(result.access_token);
       onSignedIn({
         name: result.user.fullName,
         email: result.user.email,

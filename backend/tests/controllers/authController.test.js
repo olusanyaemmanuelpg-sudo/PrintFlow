@@ -198,3 +198,47 @@ test('requires staff TOTP before creating a session', async (t) => {
     ['pwd', 'totp'],
   );
 });
+
+test('verifies student passwords before issuing a session', async (t) => {
+  const password = 'correct-student-password';
+  const passwordHash = await bcrypt.hash(password, 4);
+  t.mock.method(userModel, 'findCredentialsByEmail', async () => ({
+    id: 'student-1',
+    full_name: 'Student User',
+    email: 'student@example.edu',
+    phone: '+2348031234567',
+    phone_verified_at: new Date(),
+    password_hash: passwordHash,
+    roles: ['student'],
+  }));
+  const connect = t.mock.method(pool, 'connect', async () => createClient());
+  t.mock.method(authSessionModel, 'createWithRefreshToken', async () => {});
+
+  const invalidResponse = createResponse();
+  await login(
+    {
+      body: { email: 'student@example.edu', password: 'wrong-password' },
+      get: () => '',
+    },
+    invalidResponse,
+    (error) => { throw error; },
+  );
+  assert.equal(invalidResponse.statusCode, 401);
+  assert.equal(invalidResponse.body.error.message, 'Email or password is incorrect.');
+  assert.equal(connect.mock.callCount(), 0);
+
+  const validResponse = createResponse();
+  await login(
+    {
+      body: { email: 'student@example.edu', password },
+      get: () => '',
+    },
+    validResponse,
+    (error) => { throw error; },
+  );
+  assert.equal(validResponse.statusCode, 200);
+  assert.equal(validResponse.body.user.email, 'student@example.edu');
+  assert.ok(validResponse.body.access_token);
+  assert.equal(validResponse.cookies.length, 1);
+  assert.equal(connect.mock.callCount(), 1);
+});
