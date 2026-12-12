@@ -18,6 +18,11 @@ async function updatePrices({ shopId, prices, userId }) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    const shopExists = await shopModel.lockShopForPriceUpdate(client, shopId);
+    if (!shopExists) {
+      await client.query('ROLLBACK');
+      return null;
+    }
     const version = await shopModel.findNextPriceVersion(client, shopId);
     const insertedPrices = await shopModel.insertPrices(client, {
       shopId,

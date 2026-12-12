@@ -9,6 +9,7 @@ const shopRoutes = require('./routes/shopRoutes');
 const riderRoutes = require('./routes/riderRoutes');
 const uploadRoutes = require('./routes/uploadRoutes');
 const orderRoutes = require('./routes/orderRoutes');
+const applicationRoutes = require('./routes/applicationRoutes');
 
 const app = express();
 
@@ -48,6 +49,7 @@ app.use('/api/v1', shopRoutes);
 app.use('/api/v1', riderRoutes);
 app.use('/api/v1', uploadRoutes);
 app.use('/api/v1', orderRoutes);
+app.use('/api/v1', applicationRoutes);
 
 app.use((req, res) => {
   res.status(404).json({

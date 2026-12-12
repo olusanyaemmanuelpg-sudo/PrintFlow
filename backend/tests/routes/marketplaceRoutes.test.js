@@ -169,6 +169,11 @@ test('exercises rider, shop, order, and upload endpoints and access checks', asy
   context.mock.method(uploadModel, 'markUploadComplete', async (uploadId) => (
     uploadId === 'missing' ? null : { id: uploadId, lifecycle_status: 'ready' }
   ));
+  context.mock.method(uploadService, 'completeUpload', async (uploadId) => (
+    uploadId === 'missing'
+      ? null
+      : { id: uploadId, scan_status: 'clean', lifecycle_status: 'ready' }
+  ));
   context.mock.method(uploadService, 'getDownloadUrl', async (uploadId) => (
     uploadId === 'missing' ? null : 'https://storage.example/download'
   ));

@@ -11,6 +11,20 @@ async function listApprovedShops() {
   return result.rows;
 }
 
+async function listManagedShops(userId) {
+  const result = await pool.query(
+    `SELECT DISTINCT s.id, s.name, s.address, s.phone,
+            s.approval_status, s.availability_status
+     FROM shops s
+     LEFT JOIN shop_members sm
+       ON sm.shop_id = s.id AND sm.user_id = $1 AND sm.revoked_at IS NULL
+     WHERE s.owner_user_id = $1 OR sm.user_id IS NOT NULL
+     ORDER BY s.name`,
+    [userId],
+  );
+  return result.rows;
+}
+
 async function findApprovedShop(shopId) {
   const result = await pool.query(
     `SELECT id, name, address, phone, rating_sum, rating_count,
@@ -68,6 +82,14 @@ async function findNextPriceVersion(client, shopId) {
     [shopId],
   );
   return result.rows[0].version;
+}
+
+async function lockShopForPriceUpdate(client, shopId) {
+  const result = await client.query(
+    'SELECT id FROM shops WHERE id = $1 FOR UPDATE',
+    [shopId],
+  );
+  return Boolean(result.rows[0]);
 }
 
 async function setAvailability(shopId, status) {
@@ -147,7 +169,9 @@ module.exports = {
   getDashboard,
   insertOrderStatusEvent,
   insertPrices,
+  lockShopForPriceUpdate,
   listApprovedShops,
+  listManagedShops,
   listOrders,
   setAvailability,
   updateOrderStatus,

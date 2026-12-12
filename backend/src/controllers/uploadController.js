@@ -48,7 +48,7 @@ async function createUpload(req, res, next) {
 
 async function completeUpload(req, res, next) {
   try {
-    const upload = await uploadModel.markUploadComplete(
+    const upload = await uploadService.completeUpload(
       req.params.uploadId,
       req.authUser.id,
     );
@@ -60,11 +60,37 @@ async function completeUpload(req, res, next) {
         },
       });
     }
+    if (upload.scan_status === 'rejected') {
+      return res.status(422).json({
+        error: {
+          code: 'UPLOAD_REJECTED',
+          message: 'The uploaded file failed validation and was deleted.',
+        },
+      });
+    }
     return res.status(202).json({
       upload,
-      message: 'Upload recorded and awaiting malware scan.',
+      message: 'Upload passed the malware scan and is ready to use.',
     });
   } catch (error) {
+    if (
+      ['MALWARE_SCANNER_NOT_CONFIGURED', 'MALWARE_SCANNER_UNAVAILABLE', 'MALWARE_SCANNER_TIMEOUT'].includes(error.code)
+    ) {
+      return res.status(503).json({
+        error: {
+          code: error.code,
+          message: 'The document scanner is unavailable. Please try again later.',
+        },
+      });
+    }
+    if (error.code === 'UPLOAD_SCAN_STATE_CONFLICT') {
+      return res.status(409).json({
+        error: {
+          code: error.code,
+          message: 'The upload scan changed. Refresh the upload status and try again.',
+        },
+      });
+    }
     return next(error);
   }
 }
@@ -74,6 +100,7 @@ async function downloadUpload(req, res, next) {
     const downloadUrl = await uploadService.getDownloadUrl(
       req.params.uploadId,
       req.authUser.id,
+      req.authUser.roles?.includes('staff'),
     );
     if (!downloadUrl) {
       return res.status(404).json({

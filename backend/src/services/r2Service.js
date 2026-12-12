@@ -42,10 +42,21 @@ async function createDownloadUrl(objectKey) {
   );
 }
 
+async function getObjectForScanning(objectKey) {
+  return getClient().send(
+    new GetObjectCommand({ Bucket: config.r2.bucket, Key: objectKey }),
+  );
+}
+
 async function deleteObject(objectKey) {
   await getClient().send(
     new DeleteObjectCommand({ Bucket: config.r2.bucket, Key: objectKey }),
   );
 }
 
-module.exports = { createDownloadUrl, createUploadUrl, deleteObject };
+module.exports = {
+  createDownloadUrl,
+  createUploadUrl,
+  deleteObject,
+  getObjectForScanning,
+};

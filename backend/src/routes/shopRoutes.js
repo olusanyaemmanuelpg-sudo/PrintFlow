@@ -1,6 +1,7 @@
 const { Router } = require('express');
 const {
   listShops,
+  listMyShops,
   getShop,
   getShopPrices,
   updateShopPrices,
@@ -10,12 +11,15 @@ const {
   transitionShopOrder,
 } = require('../controllers/shopController');
 const { authenticate } = require('../middleware/authenticate');
-const { requireShopOwner } = require('../middleware/shopAuthorization');
+const {
+  requireShopOwner,
+  requireShopOwnerRole,
+} = require('../middleware/shopAuthorization');
 
 const router = Router();
 
 router.get('/shops', listShops);
-
+router.get('/shops/me', authenticate, requireShopOwnerRole, listMyShops);
 router.get('/shops/:shopId', getShop);
 
 router.get('/shops/:shopId/prices', getShopPrices);

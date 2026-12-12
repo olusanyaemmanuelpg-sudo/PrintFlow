@@ -23,6 +23,10 @@ const config = Object.freeze({
       process.env.MESSAGE_CENTRAL_BASE_URL ||
       'https://cpaas.messagecentral.com',
   }),
+  clamav: Object.freeze({
+    host: process.env.CLAMAV_HOST,
+    port: Number(process.env.CLAMAV_PORT || 3310),
+  }),
 });
 
 function getJwtAccessSecret() {
@@ -92,10 +96,20 @@ function assertConfig() {
   if (config.nodeEnv === 'production') {
     getStaffMfaEncryptionKey();
   }
+  if (
+    !Number.isInteger(config.clamav.port) ||
+    config.clamav.port < 1 ||
+    config.clamav.port > 65535
+  ) {
+    throw new Error('CLAMAV_PORT must be an integer between 1 and 65535');
+  }
   if (config.nodeEnv === 'production' && !config.messageCentral.authToken) {
     throw new Error(
       'Production OTP delivery requires MESSAGE_CENTRAL_AUTH_TOKEN',
     );
+  }
+  if (config.nodeEnv === 'production' && !config.clamav.host) {
+    throw new Error('Production document scanning requires CLAMAV_HOST');
   }
 }
 

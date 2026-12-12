@@ -10,6 +10,15 @@ async function listShops(req, res, next) {
   }
 }
 
+async function listMyShops(req, res, next) {
+  try {
+    const shops = await shopModel.listManagedShops(req.authUser.id);
+    return res.json({ shops });
+  } catch (error) {
+    return next(error);
+  }
+}
+
 async function getShop(req, res, next) {
   try {
     const shop = await shopModel.findApprovedShop(req.params.shopId);
@@ -151,6 +160,7 @@ module.exports = {
   getShopDashboard,
   getShopPrices,
   listShopOrders,
+  listMyShops,
   listShops,
   transitionShopOrder,
   updateShopAvailability,

@@ -2,13 +2,183 @@ const { pool } = require('../database/pool');
 
 async function findOrderForUser(client, orderId, userId) {
   const result = await client.query(
-    `SELECT id, order_number, status, payment_status, total_kobo,
-            currency, fulfillment_mode, created_at, updated_at
-     FROM orders
-     WHERE id = $1 AND user_id = $2`,
+    `SELECT o.id, o.order_number, o.status, o.payment_status,
+            o.total_kobo, o.subtotal_kobo, o.delivery_fee_kobo,
+            o.currency, o.fulfillment_mode, o.destination, o.specs,
+            o.created_at, o.updated_at, s.name AS shop_name
+     FROM orders o
+     JOIN shops s ON s.id = o.shop_id
+     WHERE o.id = $1 AND o.user_id = $2`,
     [orderId, userId],
   );
   return result.rows[0] || null;
+}
+
+async function findIdempotencyRecord(client, userId, key) {
+  const result = await client.query(
+    `SELECT i.request_hash, i.order_id, o.id, o.order_number, o.status,
+            o.payment_status, o.total_kobo, o.currency,
+            o.fulfillment_mode, o.created_at
+     FROM order_idempotency_keys i
+     LEFT JOIN orders o ON o.id = i.order_id
+     WHERE i.user_id = $1 AND i.idempotency_key = $2
+     FOR UPDATE OF i`,
+    [userId, key],
+  );
+  return result.rows[0] || null;
+}
+
+async function insertIdempotencyRecord(client, userId, key, requestHash) {
+  const result = await client.query(
+    `INSERT INTO order_idempotency_keys (user_id, idempotency_key, request_hash)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (user_id, idempotency_key) DO NOTHING
+     RETURNING user_id`,
+    [userId, key, requestHash],
+  );
+  return result.rowCount === 1;
+}
+
+async function findQuoteForUpdate(client, quoteId, userId) {
+  const result = await client.query(
+    `SELECT id, user_id, shop_id, shop_price_version, specs,
+            subtotal_kobo, delivery_fee_kobo, total_kobo, currency,
+            expires_at > now() AS is_valid
+     FROM quotes
+     WHERE id = $1 AND user_id = $2
+     FOR UPDATE`,
+    [quoteId, userId],
+  );
+  return result.rows[0] || null;
+}
+
+async function getCurrentPriceVersion(client, shopId) {
+  const result = await client.query(
+    `SELECT s.approval_status, s.availability_status,
+            (SELECT MAX(version) FROM shop_prices WHERE shop_id = s.id) AS version
+     FROM shops s
+     WHERE s.id = $1`,
+    [shopId],
+  );
+  return result.rows[0] || null;
+}
+
+async function findCleanUploadForOrder(client, uploadId, userId) {
+  const result = await client.query(
+    `SELECT id
+     FROM uploads
+     WHERE id = $1 AND user_id = $2
+       AND scan_status = 'clean' AND lifecycle_status = 'ready'
+       AND expires_at > now() AND deleted_at IS NULL
+     FOR UPDATE`,
+    [uploadId, userId],
+  );
+  return result.rows[0] || null;
+}
+
+async function findOrderByQuote(client, quoteId) {
+  const result = await client.query(
+    `SELECT id, order_number, status, payment_status, total_kobo,
+            currency, created_at
+     FROM orders
+     WHERE quote_id = $1`,
+    [quoteId],
+  );
+  return result.rows[0] || null;
+}
+
+async function insertOrder(client, order) {
+  const result = await client.query(
+    `INSERT INTO orders (
+       order_number, user_id, shop_id, upload_id, quote_id, specs,
+       subtotal_kobo, delivery_fee_kobo, total_kobo, currency,
+       fulfillment_mode, destination, status, payment_status
+     )
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'placed','unpaid')
+     RETURNING id, order_number, status, payment_status, total_kobo,
+               currency, fulfillment_mode, created_at`,
+    [
+      order.orderNumber,
+      order.userId,
+      order.shopId,
+      order.uploadId,
+      order.quoteId,
+      order.specs,
+      order.subtotalKobo,
+      order.deliveryFeeKobo,
+      order.totalKobo,
+      order.currency,
+      order.fulfillmentMode,
+      order.destination,
+    ],
+  );
+  return result.rows[0];
+}
+
+async function linkIdempotencyRecord(client, userId, key, orderId) {
+  await client.query(
+    `UPDATE order_idempotency_keys SET order_id = $3
+     WHERE user_id = $1 AND idempotency_key = $2`,
+    [userId, key, orderId],
+  );
+}
+
+async function insertInitialStatusEvent(client, orderId, userId) {
+  await client.query(
+    `INSERT INTO order_status_events (order_id, previous_status, new_status, actor_user_id)
+     VALUES ($1, NULL, 'placed', $2)`,
+    [orderId, userId],
+  );
+}
+
+async function listOrdersForUser(userId, { limit, cursor }) {
+  const result = await pool.query(
+    `SELECT o.id, o.order_number, o.status, o.payment_status, o.total_kobo,
+            o.currency, o.fulfillment_mode, o.created_at, s.name AS shop_name
+     FROM orders o
+     JOIN shops s ON s.id = o.shop_id
+     WHERE o.user_id = $1
+       AND ($2::timestamptz IS NULL OR (o.created_at, o.id) < ($2, $3::uuid))
+     ORDER BY o.created_at DESC, o.id DESC
+     LIMIT $4`,
+    [userId, cursor?.createdAt || null, cursor?.id || null, limit],
+  );
+  return result.rows;
+}
+
+async function createSupportReport({ orderId, userId, category, message }) {
+  const result = await pool.query(
+    `INSERT INTO support_reports (order_id, user_id, category, message)
+     SELECT o.id, o.user_id, $3, $4
+     FROM orders o
+     WHERE o.id = $1 AND o.user_id = $2
+     RETURNING id, order_id, category, status, created_at`,
+    [orderId, userId, category, message],
+  );
+  return result.rows[0] || null;
+}
+
+async function listSupportReports(orderId, userId) {
+  const result = await pool.query(
+    `SELECT r.id, r.category, r.message, r.status, r.created_at, r.resolved_at
+     FROM support_reports r
+     WHERE r.order_id = $1 AND r.user_id = $2
+     ORDER BY r.created_at DESC`,
+    [orderId, userId],
+  );
+  return result.rows;
+}
+
+async function listOrderEvents(orderId, userId) {
+  const result = await pool.query(
+    `SELECT e.id, e.previous_status, e.new_status, e.reason, e.created_at
+     FROM order_status_events e
+     JOIN orders o ON o.id = e.order_id
+     WHERE o.id = $1 AND o.user_id = $2
+     ORDER BY e.created_at ASC, e.id ASC`,
+    [orderId, userId],
+  );
+  return result.rows;
 }
 
 async function findDeliveryJobForOrder(client, orderId) {
@@ -82,7 +252,20 @@ async function findTrackingForOrder(orderId, ownerId) {
 
 module.exports = {
   findDeliveryJobForOrder,
+  findCleanUploadForOrder,
+  findCurrentPriceVersion: getCurrentPriceVersion,
+  findIdempotencyRecord,
+  findOrderByQuote,
   findOrderForUser,
+  findQuoteForUpdate,
   findTrackingForOrder,
+  createSupportReport,
+  insertIdempotencyRecord,
+  insertInitialStatusEvent,
+  insertOrder,
+  linkIdempotencyRecord,
+  listOrdersForUser,
+  listOrderEvents,
+  listSupportReports,
   updateDeliveryCode,
 };
