@@ -1,0 +1,154 @@
+const { pool } = require('../database/pool');
+
+async function listApprovedShops() {
+  const result = await pool.query(`
+    SELECT id, name, address, phone, rating_sum, rating_count,
+           availability_status
+    FROM shops
+    WHERE approval_status = 'approved'
+    ORDER BY name
+  `);
+  return result.rows;
+}
+
+async function findApprovedShop(shopId) {
+  const result = await pool.query(
+    `SELECT id, name, address, phone, rating_sum, rating_count,
+            availability_status
+     FROM shops
+     WHERE id = $1 AND approval_status = 'approved'`,
+    [shopId],
+  );
+  return result.rows[0] || null;
+}
+
+async function findLatestPrices(shopId) {
+  const result = await pool.query(
+    `SELECT id, version, black_white_per_page_kobo, colour_per_page_kobo,
+            spiral_per_copy_kobo, hardcover_per_copy_kobo, effective_at
+     FROM shop_prices
+     WHERE shop_id = $1
+     ORDER BY version DESC
+     LIMIT 1`,
+    [shopId],
+  );
+  return result.rows[0] || null;
+}
+
+async function canManageShop(shopId, userId) {
+  const result = await pool.query(
+    `SELECT 1
+     FROM shops s
+     LEFT JOIN shop_members sm
+       ON sm.shop_id = s.id AND sm.user_id = $2 AND sm.revoked_at IS NULL
+     WHERE s.id = $1 AND (s.owner_user_id = $2 OR sm.user_id IS NOT NULL)`,
+    [shopId, userId],
+  );
+  return Boolean(result.rows[0]);
+}
+
+async function insertPrices(
+  client,
+  { shopId, version, prices, userId },
+) {
+  const result = await client.query(
+    `INSERT INTO shop_prices (
+      shop_id, version, black_white_per_page_kobo, colour_per_page_kobo,
+      spiral_per_copy_kobo, hardcover_per_copy_kobo, updated_by
+    ) VALUES ($1,$2,$3,$4,$5,$6,$7)
+    RETURNING *`,
+    [shopId, version, ...prices, userId],
+  );
+  return result.rows[0];
+}
+
+async function findNextPriceVersion(client, shopId) {
+  const result = await client.query(
+    'SELECT COALESCE(MAX(version), 0) + 1 AS version FROM shop_prices WHERE shop_id = $1',
+    [shopId],
+  );
+  return result.rows[0].version;
+}
+
+async function setAvailability(shopId, status) {
+  await pool.query(
+    'UPDATE shops SET availability_status = $2, updated_at = now() WHERE id = $1',
+    [shopId, status],
+  );
+}
+
+async function listOrders(shopId) {
+  const result = await pool.query(
+    `SELECT id, order_number, user_id, status, payment_status, total_kobo,
+            currency, fulfillment_mode, created_at, updated_at
+     FROM orders
+     WHERE shop_id = $1
+     ORDER BY created_at DESC
+     LIMIT 200`,
+    [shopId],
+  );
+  return result.rows;
+}
+
+async function getDashboard(shopId) {
+  const result = await pool.query(
+    `SELECT
+       COUNT(*)::integer AS order_count,
+       COUNT(*) FILTER (WHERE status IN ('placed','paid','accepted','printing','ready','handed_to_rider'))::integer AS active_orders,
+       COUNT(*) FILTER (WHERE status IN ('delivered','collected'))::integer AS completed_orders,
+       COALESCE(SUM(total_kobo) FILTER (WHERE payment_status = 'paid'), 0)::bigint AS paid_revenue_kobo
+     FROM orders
+     WHERE shop_id = $1`,
+    [shopId],
+  );
+  return result.rows[0];
+}
+
+async function findManagedOrderForUpdate(client, orderId, userId) {
+  const result = await client.query(
+    `SELECT o.id, o.status, o.shop_id, o.payment_status
+     FROM orders o
+     JOIN shops s ON s.id = o.shop_id
+     LEFT JOIN shop_members sm
+       ON sm.shop_id = s.id AND sm.user_id = $2 AND sm.revoked_at IS NULL
+     WHERE o.id = $1
+       AND (s.owner_user_id = $2 OR sm.user_id IS NOT NULL)
+     FOR UPDATE OF o`,
+    [orderId, userId],
+  );
+  return result.rows[0] || null;
+}
+
+async function updateOrderStatus(client, orderId, status) {
+  await client.query(
+    'UPDATE orders SET status = $2, version = version + 1, updated_at = now() WHERE id = $1',
+    [orderId, status],
+  );
+}
+
+async function insertOrderStatusEvent(
+  client,
+  { orderId, previousStatus, newStatus, userId, reason },
+) {
+  await client.query(
+    `INSERT INTO order_status_events
+     (order_id, previous_status, new_status, actor_user_id, reason)
+     VALUES ($1,$2,$3,$4,$5)`,
+    [orderId, previousStatus, newStatus, userId, reason],
+  );
+}
+
+module.exports = {
+  canManageShop,
+  findApprovedShop,
+  findLatestPrices,
+  findManagedOrderForUpdate,
+  findNextPriceVersion,
+  getDashboard,
+  insertOrderStatusEvent,
+  insertPrices,
+  listApprovedShops,
+  listOrders,
+  setAvailability,
+  updateOrderStatus,
+};

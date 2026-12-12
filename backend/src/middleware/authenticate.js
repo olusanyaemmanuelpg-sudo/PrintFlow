@@ -37,6 +37,17 @@ async function authenticate(req, res, next) {
         error: { code: 'AUTH_INVALID', message: 'Your session is invalid or expired.' },
       });
     }
+    if (
+      user.roles?.includes('staff') &&
+      !claims.amr?.includes('totp')
+    ) {
+      return res.status(401).json({
+        error: {
+          code: 'STAFF_MFA_REQUIRED',
+          message: 'Sign in with staff multi-factor authentication.',
+        },
+      });
+    }
 
     req.authUser = user;
     req.sessionId = claims.sid;

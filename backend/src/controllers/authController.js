@@ -3,17 +3,23 @@ const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { pool } = require('../database/pool');
 const { config, getJwtAccessSecret } = require('../config');
-const { sendOtp } = require('../services/smsService');
 const userModel = require('../models/userModel');
 const authSessionModel = require('../models/authSessionModel');
 const otpChallengeModel = require('../models/otpChallengeModel');
+const staffMfaService = require('../services/staffMfaService');
 const {
-  hashOtp,
+  deliverOtpChallenge,
+  invalidOtpResponse,
+  providerErrorResponse,
+  validateOtpChallenge,
+} = require('../services/phoneOtpService');
+const {
   hashToken,
   validateForgotPassword,
   validateLogin,
+  validatePhoneResend,
+  validatePhoneVerification,
   validatePasswordReset,
-  validatePhoneOtp,
   validateRegistration,
 } = require('../auth/validation');
 
@@ -21,6 +27,8 @@ const ACCESS_TOKEN_SECONDS = 15 * 60;
 const SESSION_DAYS = 30;
 const SESSION_MILLISECONDS = SESSION_DAYS * 24 * 60 * 60 * 1000;
 const BCRYPT_ROUNDS = 12;
+const PHONE_VERIFICATION_PURPOSE = 'phone_verification';
+const PASSWORD_RESET_PURPOSE = 'password_reset';
 
 const dummyPasswordHash = bcrypt.hash(
   crypto.randomBytes(32).toString('hex'),
@@ -31,18 +39,10 @@ function createOpaqueToken() {
   return crypto.randomBytes(32).toString('base64url');
 }
 
-function createOtp() {
-  return String(crypto.randomInt(100_000, 1_000_000));
-}
-
-function matchesOtp(code, codeHash) {
-  const expected = Buffer.from(codeHash, 'hex');
-  const actual = Buffer.from(hashOtp(code), 'hex');
-  return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
-}
-
-function issueAccessToken(userId, sessionId) {
-  return jwt.sign({ sid: sessionId }, getJwtAccessSecret(), {
+function issueAccessToken(userId, sessionId, mfaVerified = false) {
+  const claims = { sid: sessionId };
+  if (mfaVerified) claims.amr = ['pwd', 'totp'];
+  return jwt.sign(claims, getJwtAccessSecret(), {
     algorithm: 'HS256',
     expiresIn: ACCESS_TOKEN_SECONDS,
     subject: userId,
@@ -87,32 +87,6 @@ function getCookie(req, name) {
   }
 }
 
-function otpErrorResponse(res, error) {
-  if (error.code === 'OTP_RATE_LIMITED') {
-    return res.status(429).json({
-      error: { code: error.code, message: error.message },
-    });
-  }
-  if (error.code === 'SMS_NOT_CONFIGURED') {
-    return res.status(503).json({
-      error: {
-        code: error.code,
-        message: 'Phone verification is temporarily unavailable.',
-      },
-    });
-  }
-  if (error.code === 'SMS_DELIVERY_FAILED' || error.name === 'TimeoutError') {
-    console.error('SMS delivery failed:', error.code || error.name);
-    return res.status(502).json({
-      error: {
-        code: 'SMS_DELIVERY_FAILED',
-        message: 'Could not send the SMS code. Please try again later.',
-      },
-    });
-  }
-  return null;
-}
-
 async function register(req, res, next) {
   const validation = validateRegistration(req.body);
   if (validation.error) {
@@ -125,10 +99,9 @@ async function register(req, res, next) {
 
   try {
     const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-    const code = createOtp();
     const client = await pool.connect();
     let user;
-    let targetPhone;
+    let challenge;
 
     try {
       await client.query('BEGIN');
@@ -138,17 +111,13 @@ async function register(req, res, next) {
         phone,
         passwordHash,
       });
-
-      if (user && user.phone && !user.phone_verified_at) {
-        targetPhone = user.phone;
-        await otpChallengeModel.create(client, {
+      if (user && !user.phone_verified_at) {
+        challenge = await otpChallengeModel.createPending(client, {
           userId: user.id,
-          purpose: 'phone_verification',
-          phone: targetPhone,
-          codeHash: hashOtp(code),
+          purpose: PHONE_VERIFICATION_PURPOSE,
+          phone,
         });
       }
-
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK');
@@ -157,84 +126,105 @@ async function register(req, res, next) {
       client.release();
     }
 
-    if (targetPhone) {
-      try {
-        await sendOtp(targetPhone, code);
-      } catch (error) {
-        const response = otpErrorResponse(res, error);
-        if (response) return response;
-        return next(error);
-      }
+    if (challenge) {
+      await deliverOtpChallenge(challenge, phone);
     }
-
     return res.status(202).json({
       message:
-        'If this account can be registered, a verification code will be sent to its phone.',
+        'If the account can be created, a verification code has been sent.',
     });
   } catch (error) {
-    const response = otpErrorResponse(res, error);
+    const response = providerErrorResponse(res, error);
     if (response) return response;
     return next(error);
   }
 }
 
 async function verifyPhone(req, res, next) {
-  const validation = validatePhoneOtp(req.body);
+  const validation = validatePhoneVerification(req.body);
   if (validation.error) {
     return res.status(400).json({
-      error: {
-        code: 'INVALID_VERIFICATION_CODE',
-        message: validation.error,
-      },
+      error: { code: 'INVALID_PHONE_VERIFICATION', message: validation.error },
     });
   }
 
   const { phone, code } = validation.value;
-  const client = await pool.connect();
   try {
-    await client.query('BEGIN');
-    const userId = await userModel.findUserIdByPhone(client, phone);
-    const challenge = userId
-      ? await otpChallengeModel.findActiveForUpdate(client, {
-          userId,
-          purpose: 'phone_verification',
-          phone,
-        })
-      : null;
-
-    if (!challenge) {
-      await client.query('ROLLBACK');
-      return res.status(400).json({
-        error: {
-          code: 'INVALID_VERIFICATION_CODE',
-          message: 'The code is invalid or expired.',
-        },
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const user = await userModel.findByPhoneForUpdate(client, phone);
+      if (!user || user.phone_verified_at) {
+        await client.query('COMMIT');
+        return invalidOtpResponse(res);
+      }
+      const verification = await validateOtpChallenge(client, {
+        userId: user.id,
+        purpose: PHONE_VERIFICATION_PURPOSE,
+        phone,
+        code,
       });
-    }
-
-    if (!matchesOtp(code, challenge.code_hash)) {
-      await otpChallengeModel.incrementAttempts(client, challenge.id);
+      if (!verification.valid) {
+        await client.query('COMMIT');
+        return invalidOtpResponse(res, verification.code);
+      }
+      await userModel.markPhoneVerified(client, user.id, phone);
       await client.query('COMMIT');
-      return res.status(400).json({
-        error: {
-          code: 'INVALID_VERIFICATION_CODE',
-          message: 'The code is invalid or expired.',
-        },
-      });
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+    return res.status(200).json({ message: 'Phone verified.' });
+  } catch (error) {
+    const response = providerErrorResponse(res, error);
+    if (response) return response;
+    return next(error);
+  }
+}
+
+async function resendPhoneVerification(req, res, next) {
+  const validation = validatePhoneResend(req.body);
+  if (validation.error) {
+    return res.status(400).json({
+      error: { code: 'INVALID_PHONE_VERIFICATION', message: validation.error },
+    });
+  }
+
+  const { phone } = validation.value;
+  try {
+    const client = await pool.connect();
+    let user;
+    let challenge;
+
+    try {
+      await client.query('BEGIN');
+      user = await userModel.findByPhoneForUpdate(client, phone);
+      if (user && !user.phone_verified_at) {
+        challenge = await otpChallengeModel.createPending(client, {
+          userId: user.id,
+          purpose: PHONE_VERIFICATION_PURPOSE,
+          phone,
+        });
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
     }
 
-    await otpChallengeModel.consume(client, challenge.id);
-    await userModel.markPhoneVerified(client, userId, phone);
-    await client.query('COMMIT');
-
-    return res.status(200).json({
-      message: 'Phone verified. You can now sign in.',
+    if (challenge) await deliverOtpChallenge(challenge, phone);
+    return res.status(202).json({
+      message:
+        'If a pending account matches that phone number, a verification code has been sent.',
     });
   } catch (error) {
-    await client.query('ROLLBACK');
+    const response = providerErrorResponse(res, error);
+    if (response) return response;
     return next(error);
-  } finally {
-    client.release();
   }
 }
 
@@ -261,7 +251,49 @@ async function login(req, res, next) {
         },
       });
     }
-    if (!user.phone_verified_at) {
+    const isStaff = user.roles?.includes('staff');
+    if (isStaff) {
+      if (
+        typeof req.body?.mfaCode !== 'string' ||
+        !/^\d{6}$/.test(req.body.mfaCode)
+      ) {
+        return res.status(401).json({
+          error: {
+            code: 'STAFF_MFA_REQUIRED',
+            message: 'A valid authenticator code is required.',
+          },
+        });
+      }
+      const mfaResult = await staffMfaService.verifyCode(
+        user.id,
+        req.body?.mfaCode,
+      );
+      if (mfaResult.kind === 'not_configured') {
+        return res.status(403).json({
+          error: {
+            code: 'STAFF_MFA_NOT_CONFIGURED',
+            message: 'Staff authenticator enrollment is required.',
+          },
+        });
+      }
+      if (mfaResult.kind === 'locked') {
+        return res.status(429).json({
+          error: {
+            code: 'STAFF_MFA_LOCKED',
+            message: 'Too many invalid authenticator codes. Try again later.',
+          },
+        });
+      }
+      if (mfaResult.kind !== 'verified') {
+        return res.status(401).json({
+          error: {
+            code: 'STAFF_MFA_INVALID',
+            message: 'Authenticator code is invalid.',
+          },
+        });
+      }
+    }
+    if (!user.phone_verified_at && !isStaff) {
       return res.status(403).json({
         error: {
           code: 'PHONE_NOT_VERIFIED',
@@ -283,6 +315,7 @@ async function login(req, res, next) {
         expiresAt,
         userAgent: (req.get('user-agent') || '').slice(0, 500),
         refreshTokenHash: hashToken(refreshToken),
+        mfaVerifiedAt: isStaff ? new Date() : null,
       });
       await client.query('COMMIT');
     } catch (error) {
@@ -295,7 +328,7 @@ async function login(req, res, next) {
     setRefreshCookie(res, refreshToken);
     return res.status(200).json({
       token_type: 'Bearer',
-      access_token: issueAccessToken(user.id, sessionId),
+      access_token: issueAccessToken(user.id, sessionId, isStaff),
       expires_in: ACCESS_TOKEN_SECONDS,
       user: {
         id: user.id,
@@ -325,6 +358,7 @@ async function refresh(req, res, next) {
   let userId;
   let sessionId;
   let replacementToken;
+  let mfaVerifiedAt;
 
   try {
     await client.query('BEGIN');
@@ -359,7 +393,11 @@ async function refresh(req, res, next) {
     const expired =
       new Date(row.token_expires_at) <= new Date() ||
       new Date(row.session_expires_at) <= new Date();
-    if (row.revoked_at || expired || !row.phone_verified_at) {
+    if (
+      row.revoked_at ||
+      expired ||
+      (!row.phone_verified_at && !row.mfa_verified_at)
+    ) {
       await client.query('ROLLBACK');
       clearRefreshCookie(res);
       return res.status(401).json({
@@ -372,6 +410,7 @@ async function refresh(req, res, next) {
 
     userId = row.user_id;
     sessionId = row.session_id;
+    mfaVerifiedAt = row.mfa_verified_at;
     replacementToken = createOpaqueToken();
     await authSessionModel.markRefreshTokenUsed(client, row.token_id);
     await authSessionModel.storeRefreshToken(
@@ -391,7 +430,11 @@ async function refresh(req, res, next) {
   setRefreshCookie(res, replacementToken);
   return res.status(200).json({
     token_type: 'Bearer',
-    access_token: issueAccessToken(userId, sessionId),
+    access_token: issueAccessToken(
+      userId,
+      sessionId,
+      Boolean(mfaVerifiedAt),
+    ),
     expires_in: ACCESS_TOKEN_SECONDS,
   });
 }
@@ -401,57 +444,6 @@ async function logout(req, res, next) {
     await authSessionModel.revoke(req.sessionId);
     clearRefreshCookie(res);
     return res.sendStatus(204);
-  } catch (error) {
-    return next(error);
-  }
-}
-
-async function forgotPassword(req, res, next) {
-  const validation = validateForgotPassword(req.body);
-  if (validation.error) {
-    return res.status(400).json({
-      error: { code: 'INVALID_EMAIL', message: validation.error },
-    });
-  }
-
-  try {
-    const user = await userModel.findPasswordResetCandidate(
-      validation.value.email,
-    );
-    if (user?.phone && user.phone_verified_at) {
-      const code = createOtp();
-      const client = await pool.connect();
-      try {
-        await client.query('BEGIN');
-        await otpChallengeModel.create(client, {
-          userId: user.id,
-          purpose: 'password_reset',
-          phone: user.phone,
-          codeHash: hashOtp(code),
-        });
-        await client.query('COMMIT');
-      } catch (error) {
-        await client.query('ROLLBACK');
-        if (error.code !== 'OTP_RATE_LIMITED') throw error;
-        return res.status(202).json({
-          message:
-            'If an account matches that email, a password reset code will be sent to its verified phone.',
-        });
-      } finally {
-        client.release();
-      }
-
-      try {
-        await sendOtp(user.phone, code);
-      } catch (error) {
-        console.error('Password reset SMS delivery failed:', error.code || error.name);
-      }
-    }
-
-    return res.status(202).json({
-      message:
-        'If an account matches that email, a password reset code will be sent to its verified phone.',
-    });
   } catch (error) {
     return next(error);
   }
@@ -467,47 +459,28 @@ async function resetPassword(req, res, next) {
 
   const { email, code, newPassword } = validation.value;
   try {
-    const user = await userModel.findPasswordResetCandidate(email);
-    if (!user?.phone || !user.phone_verified_at) {
-      return res.status(400).json({
-        error: {
-          code: 'INVALID_RESET_CODE',
-          message: 'The reset code is invalid or expired.',
-        },
-      });
-    }
-
     const passwordHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const challenge = await otpChallengeModel.findActiveForUpdate(client, {
-        userId: user.id,
-        purpose: 'password_reset',
-        phone: user.phone,
-      });
-      if (!challenge) {
-        await client.query('ROLLBACK');
-        return res.status(400).json({
-          error: {
-            code: 'INVALID_RESET_CODE',
-            message: 'The reset code is invalid or expired.',
-          },
-        });
-      }
-
-      if (!matchesOtp(code, challenge.code_hash)) {
-        await otpChallengeModel.incrementAttempts(client, challenge.id);
+      const user = await userModel.findPasswordResetCandidateByEmail(
+        client,
+        email,
+      );
+      if (!user) {
         await client.query('COMMIT');
-        return res.status(400).json({
-          error: {
-            code: 'INVALID_RESET_CODE',
-            message: 'The reset code is invalid or expired.',
-          },
-        });
+        return invalidOtpResponse(res);
       }
-
-      await otpChallengeModel.consume(client, challenge.id);
+      const verification = await validateOtpChallenge(client, {
+        userId: user.id,
+        purpose: PASSWORD_RESET_PURPOSE,
+        phone: user.phone,
+        code,
+      });
+      if (!verification.valid) {
+        await client.query('COMMIT');
+        return invalidOtpResponse(res, verification.code);
+      }
       await userModel.updatePassword(client, user.id, passwordHash);
       await authSessionModel.revokeAllForUserInTransaction(client, user.id);
       await client.query('COMMIT');
@@ -518,10 +491,55 @@ async function resetPassword(req, res, next) {
       client.release();
     }
 
-    return res.status(200).json({
-      message: 'Password has been reset. Sign in with your new password.',
+    return res.status(200).json({ message: 'Password has been reset.' });
+  } catch (error) {
+    const response = providerErrorResponse(res, error);
+    if (response) return response;
+    return next(error);
+  }
+}
+
+async function forgotPassword(req, res, next) {
+  const validation = validateForgotPassword(req.body);
+  if (validation.error) {
+    return res.status(400).json({
+      error: { code: 'INVALID_PASSWORD_RESET', message: validation.error },
+    });
+  }
+
+  const { email } = validation.value;
+  const client = await pool.connect();
+  let user;
+  let challenge;
+
+  try {
+    await client.query('BEGIN');
+    user = await userModel.findPasswordResetCandidateByEmail(client, email);
+    if (user) {
+      challenge = await otpChallengeModel.createPending(client, {
+        userId: user.id,
+        purpose: PASSWORD_RESET_PURPOSE,
+        phone: user.phone,
+      });
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    const response = providerErrorResponse(res, error);
+    if (response) return response;
+    return next(error);
+  } finally {
+    client.release();
+  }
+
+  try {
+    if (challenge) await deliverOtpChallenge(challenge, user.phone);
+    return res.status(202).json({
+      message: 'If an account matches that email, a reset code has been sent.',
     });
   } catch (error) {
+    const response = providerErrorResponse(res, error);
+    if (response) return response;
     return next(error);
   }
 }
@@ -532,6 +550,7 @@ module.exports = {
   logout,
   refresh,
   register,
+  resendPhoneVerification,
   resetPassword,
   verifyPhone,
 };

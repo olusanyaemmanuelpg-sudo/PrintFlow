@@ -14,6 +14,9 @@ async function start() {
 }
 
 start().catch((error) => {
-  console.error('Server startup failed:', error.code || error.name);
+  console.error(
+    'Server startup failed:',
+    error.message || error.code || error.name,
+  );
   process.exitCode = 1;
 });

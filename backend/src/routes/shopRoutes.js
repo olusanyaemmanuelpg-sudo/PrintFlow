@@ -1,0 +1,33 @@
+const { Router } = require('express');
+const {
+  listShops,
+  getShop,
+  getShopPrices,
+  updateShopPrices,
+  updateShopAvailability,
+  listShopOrders,
+  getShopDashboard,
+  transitionShopOrder,
+} = require('../controllers/shopController');
+const { authenticate } = require('../middleware/authenticate');
+const { requireShopOwner } = require('../middleware/shopAuthorization');
+
+const router = Router();
+
+router.get('/shops', listShops);
+
+router.get('/shops/:shopId', getShop);
+
+router.get('/shops/:shopId/prices', getShopPrices);
+
+router.put('/shops/:shopId/prices', authenticate, requireShopOwner, updateShopPrices);
+
+router.patch('/shops/:shopId/availability', authenticate, requireShopOwner, updateShopAvailability);
+
+router.get('/shops/:shopId/orders', authenticate, requireShopOwner, listShopOrders);
+
+router.get('/shops/:shopId/dashboard', authenticate, requireShopOwner, getShopDashboard);
+
+router.post('/orders/:orderId/transitions', authenticate, transitionShopOrder);
+
+module.exports = router;

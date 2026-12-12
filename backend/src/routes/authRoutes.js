@@ -2,10 +2,11 @@ const { Router } = require('express');
 const {
   login,
   logout,
-  forgotPassword,
   refresh,
   register,
+  forgotPassword,
   resetPassword,
+  resendPhoneVerification,
   verifyPhone,
 } = require('../controllers/authController');
 const { authenticate } = require('../middleware/authenticate');
@@ -15,6 +16,7 @@ const router = Router();
 
 router.post('/register', register);
 router.post('/verify-phone', verifyPhone);
+router.post('/verify-phone/resend', resendPhoneVerification);
 router.post('/login', login);
 router.post('/password/forgot', forgotPassword);
 router.post('/password/reset', resetPassword);
