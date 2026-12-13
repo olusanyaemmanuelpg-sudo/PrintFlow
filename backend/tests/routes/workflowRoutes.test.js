@@ -37,6 +37,18 @@ test('exposes authenticated application, quote, order, and support workflows', a
     phone: '+2348012345678',
     phone_verified_at: new Date(),
   }));
+  context.mock.method(userModel, 'listUsersForStaff', async (filters) => ({
+    users: [
+      {
+        id: studentId,
+        full_name: 'Test Student',
+        email: 'student@example.edu',
+        phone: '+2348012345678',
+        roles: ['student'],
+      },
+    ],
+    total: filters.role === 'student' ? 1 : 2,
+  }));
   context.mock.method(applicationModel, 'listForUser', async () => []);
   context.mock.method(applicationModel, 'listForStaff', async () => []);
   context.mock.method(applicationService, 'submitApplication', async () => ({
@@ -101,6 +113,21 @@ test('exposes authenticated application, quote, order, and support workflows', a
   assert.equal(response.status, 403);
   response = await request('/admin/applications', { userId: staffId });
   assert.equal(response.status, 200);
+  response = await request('/admin/users');
+  assert.equal(response.status, 403);
+  response = await request('/admin/users?role=student&search=test&limit=10&offset=0', {
+    userId: staffId,
+  });
+  assert.equal(response.status, 200);
+  const userDirectory = await response.json();
+  assert.equal(userDirectory.users[0].email, 'student@example.edu');
+  assert.deepEqual(userDirectory.pagination, {
+    total: 1,
+    limit: 10,
+    offset: 0,
+  });
+  response = await request('/admin/users?role=unknown', { userId: staffId });
+  assert.equal(response.status, 400);
   response = await request(`/admin/applications/${applicationId}/decision`, {
     method: 'POST',
     userId: staffId,

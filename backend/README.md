@@ -111,6 +111,8 @@ Applications are submitted at `POST /api/v1/applications/riders` and
 `POST /api/v1/applications/shops`; staff review is protected by staff MFA and
 available under `/api/v1/admin/applications`. Approval grants the role and, for
 shop applications, approves the associated shop in the same transaction.
+Staff can browse the live user directory with `GET /api/v1/admin/users`,
+including search, role filters, and offset pagination.
 Server-side quotes use `POST /api/v1/quotes`; authenticated students create
 unpaid orders with `POST /api/v1/orders` and an `Idempotency-Key`. Payment is
 not implemented, and these orders must not be fulfilled until a verified

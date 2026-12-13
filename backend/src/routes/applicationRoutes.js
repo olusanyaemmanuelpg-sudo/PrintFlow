@@ -1,4 +1,5 @@
 const { Router } = require('express');
+const { listUsers } = require('../controllers/adminController');
 const {
   decideApplication,
   listApplications,
@@ -14,6 +15,7 @@ const router = Router();
 router.post('/applications/riders', authenticate, submitRiderApplication);
 router.post('/applications/shops', authenticate, submitShopApplication);
 router.get('/applications/me', authenticate, listMyApplications);
+router.get('/admin/users', authenticate, requireStaff, listUsers);
 router.get('/admin/applications', authenticate, requireStaff, listApplications);
 router.post(
   '/admin/applications/:applicationId/decision',

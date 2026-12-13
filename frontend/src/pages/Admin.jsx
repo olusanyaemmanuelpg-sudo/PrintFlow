@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { NAIRA } from './common.jsx';
 import { DEMO_ORDERS, DEMO_USERS } from './demoAdminData.js';
 import { apiRequest } from '../api.js';
@@ -6,8 +6,14 @@ import { apiRequest } from '../api.js';
 const money = (value) => NAIRA(value);
 const dateLabel = (value, options = { month: 'short', day: 'numeric' }) =>
   new Intl.DateTimeFormat('en-NG', options).format(
-    new Date(`${value}T12:00:00`),
+    new Date(value.includes('T') ? value : `${value}T12:00:00`),
   );
+const roleLabels = {
+  student: 'Student',
+  rider: 'Rider',
+  shop_owner: 'Print shop',
+  staff: 'Staff',
+};
 const orderStatus = {
   completed: 'Completed',
   processing: 'Processing',
@@ -191,59 +197,166 @@ function Overview({ users, orders }) {
   );
 }
 
-function UsersView({ users, orders, onSelectUser }) {
+function UsersView() {
+  const [users, setUsers] = useState([]);
   const [search, setSearch] = useState('');
   const [role, setRole] = useState('all');
-  const visibleUsers = users.filter((user) => {
-    const term = search.trim().toLowerCase();
-    const matchesSearch =
-      !term ||
-      [user.name, user.email, user.phone, user.id].some((value) =>
-        value.toLowerCase().includes(term),
-      );
-    return matchesSearch && (role === 'all' || user.roles.includes(role));
-  });
+  const [offset, setOffset] = useState(0);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const [selectedUser, setSelectedUser] = useState(null);
+  const limit = 25;
+
+  useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      setLoading(true);
+      setError('');
+      const params = new URLSearchParams({
+        limit: String(limit),
+        offset: String(offset),
+      });
+      if (search.trim()) params.set('search', search.trim());
+      if (role !== 'all') params.set('role', role);
+      try {
+        const result = await apiRequest(`/admin/users?${params}`);
+        if (active) {
+          setUsers(result.users);
+          setTotal(result.pagination.total);
+          setSelectedUser(null);
+        }
+      } catch (requestError) {
+        if (active) {
+          setError(
+            requestError instanceof Error
+              ? requestError.message
+              : 'Could not load users.',
+          );
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [limit, offset, refreshVersion, role, search]);
+
+  if (selectedUser) {
+    return (
+      <UserDetails
+        user={selectedUser}
+        onBack={() => setSelectedUser(null)}
+      />
+    );
+  }
 
   return (
     <section className="admin-panel">
+      {error && <p className="er" role="alert">{error}</p>}
       <div className="admin-toolbar">
         <label className="admin-search">
           <span className="sr-only">Search users</span>
-          <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name, email or phone" />
+          <input
+            value={search}
+            onChange={(event) => {
+              setOffset(0);
+              setSearch(event.target.value);
+            }}
+            placeholder="Search name, email, phone or matric number"
+          />
         </label>
         <label className="admin-filter">
           <span className="sr-only">Filter users by role</span>
-          <select value={role} onChange={(event) => setRole(event.target.value)}>
+          <select
+            value={role}
+            onChange={(event) => {
+              setOffset(0);
+              setRole(event.target.value);
+            }}
+          >
             <option value="all">All roles</option>
-            <option>Student</option>
-            <option>Rider</option>
-            <option>Print shop</option>
+            <option value="student">Student</option>
+            <option value="rider">Rider</option>
+            <option value="shop_owner">Print shop</option>
+            <option value="staff">Staff</option>
           </select>
         </label>
+        <button
+          className="btn ghost admin-small-btn"
+          onClick={() => setRefreshVersion((version) => version + 1)}
+          disabled={loading}
+        >
+          Refresh
+        </button>
       </div>
+      <p className="note">
+        {loading
+          ? 'Loading registered users…'
+          : `${total} ${total === 1 ? 'user' : 'users'} found`}
+      </p>
       <div className="admin-user-list">
-        {visibleUsers.map((user) => {
-          const userOrders = orders.filter((order) => order.userId === user.id);
-          const completedCount = userOrders.filter((order) => order.status === 'completed').length;
+        {users.map((user) => {
+          const initials = user.full_name
+            .split(' ')
+            .map((part) => part[0])
+            .join('')
+            .slice(0, 2);
           return (
             <article className="admin-user-row" key={user.id}>
               <div className="admin-user-identity">
-                <span className="av2">{user.name.split(' ').map((part) => part[0]).join('').slice(0, 2)}</span>
-                <div><strong>{user.name}</strong><span>{user.email}</span></div>
+                <span className="av2">{initials}</span>
+                <div>
+                  <strong>{user.full_name}</strong>
+                  <span>{user.email}</span>
+                  <span>{user.phone || 'No phone number'}</span>
+                </div>
               </div>
               <div className="admin-user-roles">
-                {user.roles.map((item) => <span className="admin-role-chip" key={item}>{item}</span>)}
+                {user.roles.map((item) => (
+                  <span className="admin-role-chip" key={item}>
+                    {roleLabels[item] || item}
+                  </span>
+                ))}
               </div>
               <div className="admin-user-orders">
-                <strong>{completedCount}</strong><span>completed orders</span>
+                <strong>{user.phone_verified_at ? 'Verified' : 'Unverified'}</strong>
+                <span>Phone · Joined {dateLabel(user.created_at)}</span>
               </div>
-              <button className="btn ghost admin-small-btn" onClick={() => onSelectUser(user.id)}>
+              <button
+                className="btn ghost admin-small-btn"
+                onClick={() => setSelectedUser(user)}
+              >
                 View details
               </button>
             </article>
           );
         })}
-        {!visibleUsers.length && <div className="card empty">No users match that search.</div>}
+        {!loading && !users.length && (
+          <div className="card empty">No users match those filters.</div>
+        )}
+      </div>
+      <div className="row" style={{ justifyContent: 'space-between', marginTop: '14px' }}>
+        <button
+          className="btn ghost"
+          onClick={() => setOffset((current) => Math.max(0, current - limit))}
+          disabled={loading || offset === 0}
+        >
+          Previous
+        </button>
+        <span className="note">
+          {total ? `${offset + 1}–${Math.min(offset + limit, total)} of ${total}` : '0 users'}
+        </span>
+        <button
+          className="btn ghost"
+          onClick={() => setOffset((current) => current + limit)}
+          disabled={loading || offset + limit >= total}
+        >
+          Next
+        </button>
       </div>
     </section>
   );
@@ -295,34 +408,41 @@ function OrdersView({ orders, users }) {
   );
 }
 
-function UserDetails({ user, orders, onBack }) {
-  const userOrders = orders.filter((order) => order.userId === user.id);
-  const completed = userOrders.filter((order) => order.status === 'completed');
-  const orderValue = completed.reduce((sum, order) => sum + order.total, 0);
+function UserDetails({ user, onBack }) {
+  const initials = user.full_name
+    .split(' ')
+    .map((part) => part[0])
+    .join('')
+    .slice(0, 2);
   return (
     <section className="admin-panel">
       <button className="btn ghost admin-back" onClick={onBack}>← All users</button>
       <div className="card admin-profile">
-        <span className="av2">{user.name.split(' ').map((part) => part[0]).join('').slice(0, 2)}</span>
+        <span className="av2">{initials}</span>
         <div className="admin-profile-main">
           <p className="admin-eyebrow">USER PROFILE · {user.id}</p>
-          <h3>{user.name}</h3>
+          <h3>{user.full_name}</h3>
           <p>{user.email}</p>
-          <p>{user.phone}</p>
-          <div className="admin-role-list">{user.roles.map((role) => <span className="admin-role-chip" key={role}>{role}</span>)}</div>
+          <p>{user.phone || 'No phone number'}</p>
+          {user.matric_number && <p>Matric number: {user.matric_number}</p>}
+          <div className="admin-role-list">
+            {user.roles.map((role) => (
+              <span className="admin-role-chip" key={role}>
+                {roleLabels[role] || role}
+              </span>
+            ))}
+          </div>
         </div>
         <div className="admin-profile-stats">
-          <div><span className="mute">Completed orders</span><strong>{completed.length}</strong></div>
-          <div><span className="mute">Completed value</span><strong>{money(orderValue)}</strong></div>
-          <div><span className="mute">Joined</span><strong>{dateLabel(user.joined, { year: 'numeric', month: 'short', day: 'numeric' })}</strong></div>
+          <div>
+            <span className="mute">Phone verification</span>
+            <strong>{user.phone_verified_at ? 'Verified' : 'Not verified'}</strong>
+          </div>
+          <div>
+            <span className="mute">Joined</span>
+            <strong>{dateLabel(user.created_at, { year: 'numeric', month: 'short', day: 'numeric' })}</strong>
+          </div>
         </div>
-      </div>
-      <div className="admin-section-heading admin-history-heading">
-        <div><p className="admin-eyebrow">ORDER HISTORY</p><h3>All orders</h3></div>
-        <span className="mute">{completed.length} completed</span>
-      </div>
-      <div className="admin-order-list">
-        {userOrders.length ? userOrders.map((order) => <OrderCard key={order.id} order={order} userName={user.name} />) : <div className="card empty">This user has no orders in the demo data.</div>}
       </div>
     </section>
   );
@@ -499,13 +619,8 @@ export function Admin({
   orders = DEMO_ORDERS,
 }) {
   const [tab, setTab] = useState('overview');
-  const [selectedUserId, setSelectedUserId] = useState(null);
   const [signOutError, setSignOutError] = useState('');
   const [signingOut, setSigningOut] = useState(false);
-  const selectedUser = useMemo(
-    () => users.find((user) => user.id === selectedUserId),
-    [users, selectedUserId],
-  );
   const tabs = [
     ['overview', 'Overview'],
     ['users', 'Users'],
@@ -549,7 +664,7 @@ export function Admin({
             </header>
             <div className="admin-demo-notice">
               <strong>Partial prototype</strong>
-              <span>Application review is live. Users, orders and analytics below remain sample records.</span>
+              <span>User directory and application review are live. Orders and analytics remain sample records.</span>
             </div>
             <div className="admin-tabs" role="tablist" aria-label="Admin dashboard sections">
               {tabs.map(([value, label]) => (
@@ -560,7 +675,6 @@ export function Admin({
                   className={tab === value ? 'on' : ''}
                   key={value}
                   onClick={() => {
-                    setSelectedUserId(null);
                     setTab(value);
                   }}
                 >
@@ -568,16 +682,10 @@ export function Admin({
                 </button>
               ))}
             </div>
-            {selectedUser ? (
-              <UserDetails
-                user={selectedUser}
-                orders={orders}
-                onBack={() => setSelectedUserId(null)}
-              />
-            ) : tab === 'overview' ? (
+            {tab === 'overview' ? (
               <Overview users={users} orders={orders} />
             ) : tab === 'users' ? (
-              <UsersView users={users} orders={orders} onSelectUser={setSelectedUserId} />
+              <UsersView />
             ) : tab === 'orders' ? (
               <OrdersView users={users} orders={orders} />
             ) : (

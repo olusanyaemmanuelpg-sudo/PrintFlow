@@ -53,6 +53,62 @@ async function findCredentialsByEmail(email) {
   return result.rows[0] || null;
 }
 
+async function listUsersForStaff({ search, role, limit, offset }) {
+  const searchPattern = search
+    ? `%${search.replace(/[\\%_]/g, '\\$&')}%`
+    : null;
+  const filterValues = [searchPattern, role];
+  const [usersResult, countResult] = await Promise.all([
+    pool.query(
+      `SELECT u.id, u.full_name, u.email, u.phone, u.matric_number,
+              u.phone_verified_at, u.created_at,
+              COALESCE(
+                array_agg(DISTINCT r.name ORDER BY r.name)
+                  FILTER (WHERE r.name IS NOT NULL),
+                '{}'
+              ) AS roles
+       FROM users u
+       LEFT JOIN user_roles ur ON ur.user_id = u.id
+       LEFT JOIN roles r ON r.id = ur.role_id
+       WHERE ($1::text IS NULL OR
+              u.full_name ILIKE $1 ESCAPE '\\' OR
+              u.email ILIKE $1 ESCAPE '\\' OR
+              COALESCE(u.phone, '') ILIKE $1 ESCAPE '\\' OR
+              COALESCE(u.matric_number, '') ILIKE $1 ESCAPE '\\')
+         AND ($2::text IS NULL OR EXISTS (
+           SELECT 1
+           FROM user_roles filtered_ur
+           JOIN roles filtered_role ON filtered_role.id = filtered_ur.role_id
+           WHERE filtered_ur.user_id = u.id AND filtered_role.name = $2
+         ))
+       GROUP BY u.id
+       ORDER BY u.created_at DESC, u.id
+       LIMIT $3 OFFSET $4`,
+      [...filterValues, limit, offset],
+    ),
+    pool.query(
+      `SELECT count(*)::int AS total
+       FROM users u
+       WHERE ($1::text IS NULL OR
+              u.full_name ILIKE $1 ESCAPE '\\' OR
+              u.email ILIKE $1 ESCAPE '\\' OR
+              COALESCE(u.phone, '') ILIKE $1 ESCAPE '\\' OR
+              COALESCE(u.matric_number, '') ILIKE $1 ESCAPE '\\')
+         AND ($2::text IS NULL OR EXISTS (
+           SELECT 1
+           FROM user_roles filtered_ur
+           JOIN roles filtered_role ON filtered_role.id = filtered_ur.role_id
+           WHERE filtered_ur.user_id = u.id AND filtered_role.name = $2
+         ))`,
+      filterValues,
+    ),
+  ]);
+  return {
+    users: usersResult.rows,
+    total: countResult.rows[0].total,
+  };
+}
+
 async function findByPhoneForUpdate(client, phone) {
   const result = await client.query(
     `SELECT id, phone, phone_verified_at
@@ -175,6 +231,7 @@ module.exports = {
   findAccountForUpdate,
   findAuthenticatedUser,
   findByPhoneForUpdate,
+  listUsersForStaff,
   markPhoneVerified,
   phoneIsInUse,
   findCredentialsByEmail,
