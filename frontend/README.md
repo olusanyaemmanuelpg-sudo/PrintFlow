@@ -21,8 +21,11 @@ and can be re-enabled in the backend environment. Schedule the backend's
 
 Payment/checkout, QR tickets, admin order/analytics views, and staff support
 handling are not implemented. The admin user directory is live. Orders are
-explicitly unpaid and shops must not begin fulfillment. Set
-`VITE_GOOGLE_MAPS_API_KEY` to render ticket tracking on
-Google Maps; the map provider receives the coordinates displayed on the ticket
-and may charge for usage. Without the key, the ticket displays the latest
-authorized coordinates without loading a third-party map.
+explicitly unpaid and shops must not begin fulfillment. Ticket tracking uses
+Leaflet with OpenStreetMap tiles and requests campus-hall routes and estimated
+travel times from OSRM. `VITE_OSRM_BASE_URL` can point to another OSRM
+deployment; by default it uses the public OSRM demo server, which is for
+testing and has no production availability guarantee. OpenStreetMap's public
+tile server is also subject to its usage policy and is not an unlimited
+production tile service. Off-campus orders show the rider's live position but
+not a route or ETA until an exact destination pin is collected.

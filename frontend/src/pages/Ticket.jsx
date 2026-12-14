@@ -372,7 +372,10 @@ export function Ticket({ orderId }) {
                     <h3>Delivery tracking</h3>
                     {tracking?.sharing && tracking.location ? (
                       <>
-                        <TrackingMap location={tracking.location} />
+                        <TrackingMap
+                          location={tracking.location}
+                          destination={order.destination}
+                        />
                         <p className="note">
                           Latest location: {Number(tracking.location.latitude).toFixed(5)},
                           {' '}{Number(tracking.location.longitude).toFixed(5)} · updated{' '}
