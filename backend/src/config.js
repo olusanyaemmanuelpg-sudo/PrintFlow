@@ -6,6 +6,41 @@ function parseBooleanEnv(value, defaultValue = false) {
   return undefined;
 }
 
+function parseClientOrigins(value) {
+  const origins = String(value || 'http://localhost:5173')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean)
+    .map((origin) => {
+      let parsed;
+      try {
+        parsed = new URL(origin);
+      } catch {
+        throw new Error('CLIENT_ORIGIN must contain valid HTTP(S) origins');
+      }
+      if (
+        !['http:', 'https:'].includes(parsed.protocol) ||
+        parsed.username ||
+        parsed.password ||
+        parsed.pathname !== '/' ||
+        parsed.search ||
+        parsed.hash
+      ) {
+        throw new Error(
+          'CLIENT_ORIGIN entries must be origins without paths or credentials',
+        );
+      }
+      return parsed.origin;
+    });
+  const uniqueOrigins = [...new Set(origins)];
+  if (!uniqueOrigins.length) {
+    throw new Error('CLIENT_ORIGIN must contain at least one origin');
+  }
+  return uniqueOrigins;
+}
+
+const clientOrigins = parseClientOrigins(process.env.CLIENT_ORIGIN);
+
 const config = Object.freeze({
   nodeEnv: process.env.NODE_ENV || 'development',
   port: Number(process.env.PORT || 5000),
@@ -21,8 +56,9 @@ const config = Object.freeze({
     bucket: process.env.R2_BUCKET,
     publicBaseUrl: process.env.R2_PUBLIC_BASE_URL,
   }),
-  clientOrigin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
-  clientOriginConfigured: Boolean(process.env.CLIENT_ORIGIN),
+  clientOrigin: clientOrigins[0],
+  clientOrigins: Object.freeze(clientOrigins),
+  clientOriginConfigured: Boolean(process.env.CLIENT_ORIGIN?.trim()),
   messageCentral: Object.freeze({
     authToken:
       process.env.MESSAGE_CENTRAL_AUTH_TOKEN || process.env.MESSAGE_CENTRAL_KEY,
@@ -101,6 +137,10 @@ function getClientOrigin() {
   return config.clientOrigin;
 }
 
+function getClientOrigins() {
+  return config.clientOrigins;
+}
+
 function assertConfig() {
   if (!config.databaseUrl) {
     throw new Error('DATABASE_URL is required');
@@ -175,5 +215,7 @@ module.exports = {
   getNovacTestKeys,
   getStaffMfaEncryptionKey,
   getClientOrigin,
+  getClientOrigins,
   getJwtAccessSecret,
+  parseClientOrigins,
 };

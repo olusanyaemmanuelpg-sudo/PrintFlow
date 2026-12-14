@@ -3,7 +3,7 @@ const cors = require('cors');
 const { rateLimit } = require('express-rate-limit');
 const crypto = require('node:crypto');
 const { pool } = require('./database/pool');
-const { config, getClientOrigin } = require('./config');
+const { config, getClientOrigins } = require('./config');
 const malwareScanner = require('./services/malwareScanner');
 const authRoutes = require('./routes/authRoutes');
 const userRoutes = require('./routes/userRoutes');
@@ -40,7 +40,13 @@ app.use((req, res, next) => {
 
 app.use(
   cors({
-    origin: getClientOrigin(),
+    origin(origin, callback) {
+      if (!origin) return callback(null, true);
+      return callback(
+        null,
+        getClientOrigins().includes(origin) ? origin : false,
+      );
+    },
     credentials: true,
   }),
 );

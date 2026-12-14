@@ -1,7 +1,7 @@
-const { getClientOrigin } = require('../config');
+const { getClientOrigins } = require('../config');
 
 function requireSameOrigin(req, res, next) {
-  if (req.get('origin') !== getClientOrigin()) {
+  if (!getClientOrigins().includes(req.get('origin'))) {
     return res.status(403).json({
       error: {
         code: 'ORIGIN_NOT_ALLOWED',
