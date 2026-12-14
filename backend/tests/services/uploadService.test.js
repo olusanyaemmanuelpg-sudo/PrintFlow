@@ -11,6 +11,7 @@ const malwareScanner = require('../../src/services/malwareScanner');
 const app = require('../../src/app');
 const {
   completeUpload,
+  getDownloadUrl,
   inspectDocumentFile,
 } = require('../../src/services/uploadService');
 
@@ -192,6 +193,26 @@ test('markUploadComplete selects media_type for file validation', async (context
   const upload = await uploadModel.markUploadComplete('upload-1', 'user-1');
   assert.equal(upload.media_type, 'application/pdf');
   assert.match(queries[0], /\bmedia_type\b/);
+});
+
+test('download URL uses the authorized upload filename', async (context) => {
+  context.mock.method(uploadModel, 'findDownloadableObject', async () => ({
+    object_key: 'uploads/user/order/document.pdf',
+    original_filename: 'course notes.pdf',
+  }));
+  const createDownloadUrl = context.mock.method(
+    r2Service,
+    'createDownloadUrl',
+    async () => 'https://storage.example/download',
+  );
+
+  const result = await getDownloadUrl('upload-id', 'shop-owner-id');
+
+  assert.equal(result, 'https://storage.example/download');
+  assert.deepEqual(createDownloadUrl.mock.calls[0].arguments, [
+    'uploads/user/order/document.pdf',
+    'course notes.pdf',
+  ]);
 });
 
 test('completeUpload marks valid uploads clean without calling ClamAV when scanning is paused', async (context) => {

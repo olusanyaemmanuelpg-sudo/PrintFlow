@@ -197,7 +197,10 @@ async function getDownloadUrl(uploadId, userId, isStaff = false) {
       uploadId,
     );
   }
-  return r2Service.createDownloadUrl(object.object_key);
+  return r2Service.createDownloadUrl(
+    object.object_key,
+    object.original_filename,
+  );
 }
 
 async function completeUpload(

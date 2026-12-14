@@ -112,6 +112,12 @@ Staff scopes:
 Order support screens do not change payment or fulfillment state. Support
 report state changes and staff invitation/MFA actions are audited.
 
+Shop staff can download the source document from a paid order in the shop
+dashboard. Downloads use a short-lived signed R2 URL and require an active
+shop-owner or shop-member relationship; unpaid orders do not grant the shop
+document access. Customer uploads expire after seven days, so shops should
+download documents promptly after payment.
+
 Schedule the following commands in the same production environment as the API:
 
 - `npm run db:cleanup-rider-locations` at least hourly.
@@ -193,7 +199,9 @@ hourly for expired data on abandoned jobs.
 Delivery completion credits the rider's immutable earnings ledger. Staff can
 record an external payout using `POST /api/v1/riders/:riderId/payouts` with
 `amount_kobo` and a unique payout `reference`; the endpoint records and
-reconciles an already-sent payout but does not transfer funds. Read the
+reconciles an already-sent payout but does not transfer funds. Rider withdrawals
+are therefore handled outside the app today. The shop dashboard shows paid
+order revenue, but shop payouts/withdrawals are not implemented. Read the
 resulting balance and history summary from `GET /api/v1/riders/me/earnings`.
 The selected payout rule is 100% of the customer-facing delivery fee for a
 completed rider delivery. Automatic job creation from paid orders is not

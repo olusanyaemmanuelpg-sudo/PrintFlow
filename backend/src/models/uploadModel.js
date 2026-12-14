@@ -76,7 +76,7 @@ async function markObjectDeleted(uploadId) {
 
 async function findDownloadableObject(uploadId, userId, isStaff = false) {
   const result = await pool.query(
-    `SELECT u.object_key, ad.application_id
+    `SELECT u.object_key, u.original_filename, ad.application_id
      FROM uploads u
      LEFT JOIN orders o ON o.upload_id = u.id
      LEFT JOIN shops s ON s.id = o.shop_id
@@ -84,10 +84,17 @@ async function findDownloadableObject(uploadId, userId, isStaff = false) {
      WHERE u.id = $1
        AND (
          u.user_id = $2
-         OR s.owner_user_id = $2
-         OR EXISTS (
-           SELECT 1 FROM shop_members sm
-           WHERE sm.shop_id = s.id AND sm.user_id = $2 AND sm.revoked_at IS NULL
+         OR (
+           o.payment_status = 'paid'
+           AND (
+             s.owner_user_id = $2
+             OR EXISTS (
+               SELECT 1 FROM shop_members sm
+               WHERE sm.shop_id = s.id
+                 AND sm.user_id = $2
+                 AND sm.revoked_at IS NULL
+             )
+           )
          )
          OR ($3::boolean AND ad.application_id IS NOT NULL)
        )

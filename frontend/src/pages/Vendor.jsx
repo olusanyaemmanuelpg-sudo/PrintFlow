@@ -37,6 +37,7 @@ export function Vendor() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [busyOrder, setBusyOrder] = useState('');
+  const [downloadingOrder, setDownloadingOrder] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -155,6 +156,27 @@ export function Vendor() {
     }
   };
 
+  const downloadOrderDocument = async (order) => {
+    if (!order.upload_id || order.payment_status !== 'paid') return;
+    setError('');
+    setNotice('');
+    setDownloadingOrder(order.id);
+    try {
+      const result = await apiRequest(
+        `/uploads/${encodeURIComponent(order.upload_id)}/download`,
+      );
+      window.open(result.download_url, '_blank', 'noopener,noreferrer');
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : 'Could not download the customer document.',
+      );
+    } finally {
+      setDownloadingOrder('');
+    }
+  };
+
   if (loading) {
     return <section className="view on"><div className="pg"><div className="wrap"><p>Loading shop dashboard…</p></div></div></section>;
   }
@@ -216,6 +238,18 @@ export function Vendor() {
                         <span>{order.fulfillment_mode === 'delivery' ? 'Delivery' : 'Shop pickup'}</span>
                         <span className="mute">{order.status.replaceAll('_', ' ')} · {order.payment_status}</span>
                         <span className="am">{NAIRA(Number(order.total_kobo) / 100)}</span>
+                        {order.payment_status === 'paid' && order.upload_id && (
+                          <button
+                            type="button"
+                            className="btn ghost"
+                            disabled={downloadingOrder === order.id}
+                            onClick={() => downloadOrderDocument(order)}
+                          >
+                            {downloadingOrder === order.id
+                              ? 'Preparing document…'
+                              : 'Download document'}
+                          </button>
+                        )}
                         {NEXT_TRANSITION[order.status] && (
                           <button
                             disabled={order.payment_status !== 'paid' || busyOrder === order.id}

@@ -34,10 +34,17 @@ async function createUploadUrl(objectKey, contentType) {
   );
 }
 
-async function createDownloadUrl(objectKey) {
+async function createDownloadUrl(objectKey, originalFilename = 'document') {
+  const filename =
+    String(originalFilename || 'document').replace(/[^A-Za-z0-9._-]/g, '_') ||
+    'document';
   return getSignedUrl(
     getClient(),
-    new GetObjectCommand({ Bucket: config.r2.bucket, Key: objectKey }),
+    new GetObjectCommand({
+      Bucket: config.r2.bucket,
+      Key: objectKey,
+      ResponseContentDisposition: `attachment; filename="${filename}"`,
+    }),
     { expiresIn: 300 },
   );
 }

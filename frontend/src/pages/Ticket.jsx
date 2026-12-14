@@ -15,6 +15,8 @@ function trackingDestination(destination) {
 }
 
 export function Ticket({ orderId }) {
+  const [latestOrderId, setLatestOrderId] = useState('');
+  const selectedOrderId = orderId || latestOrderId;
   const [order, setOrder] = useState(null);
   const [events, setEvents] = useState([]);
   const [tracking, setTracking] = useState(null);
@@ -22,15 +24,48 @@ export function Ticket({ orderId }) {
   const [error, setError] = useState('');
   const [paymentError, setPaymentError] = useState('');
   const [paymentBusy, setPaymentBusy] = useState(false);
-  const [loading, setLoading] = useState(Boolean(orderId));
+  const [loading, setLoading] = useState(true);
   const [reportOpen, setReportOpen] = useState(false);
   const [reportBusy, setReportBusy] = useState(false);
   const [reportMessage, setReportMessage] = useState('');
 
   useEffect(() => {
     let active = true;
+    if (orderId) {
+      return () => {
+        active = false;
+      };
+    }
+
+    apiRequest('/orders?limit=1')
+      .then(({ orders }) => {
+        if (!active) return;
+        if (!orders?.length) {
+          setError('No orders were found for this account.');
+          setLoading(false);
+          return;
+        }
+        setLatestOrderId(orders[0].id);
+      })
+      .catch((requestError) => {
+        if (!active) return;
+        setError(
+          requestError instanceof Error
+            ? requestError.message
+            : 'Could not find your latest order.',
+        );
+        setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [orderId]);
+
+  useEffect(() => {
+    let active = true;
     let refreshing = false;
-    if (!orderId) {
+    if (!selectedOrderId) {
       return undefined;
     }
 
@@ -39,7 +74,7 @@ export function Ticket({ orderId }) {
       refreshing = true;
       try {
         let orderResult = await apiRequest(
-          `/orders/${encodeURIComponent(orderId)}`,
+          `/orders/${encodeURIComponent(selectedOrderId)}`,
         );
         if (
           includeReports &&
@@ -47,11 +82,11 @@ export function Ticket({ orderId }) {
         ) {
           try {
             await apiRequest(
-              `/orders/${encodeURIComponent(orderId)}/payments/verify`,
+              `/orders/${encodeURIComponent(selectedOrderId)}/payments/verify`,
               { method: 'POST' },
             );
             orderResult = await apiRequest(
-              `/orders/${encodeURIComponent(orderId)}`,
+              `/orders/${encodeURIComponent(selectedOrderId)}`,
             );
             if (active) setPaymentError('');
           } catch (verificationError) {
@@ -65,9 +100,9 @@ export function Ticket({ orderId }) {
           }
         }
         const [eventResult, reportResult] = await Promise.all([
-          apiRequest(`/orders/${encodeURIComponent(orderId)}/events`),
+          apiRequest(`/orders/${encodeURIComponent(selectedOrderId)}/events`),
           includeReports
-            ? apiRequest(`/orders/${encodeURIComponent(orderId)}/reports`)
+            ? apiRequest(`/orders/${encodeURIComponent(selectedOrderId)}/reports`)
             : Promise.resolve(null),
         ]);
         const currentOrder = orderResult.order;
@@ -75,7 +110,7 @@ export function Ticket({ orderId }) {
           currentOrder.fulfillment_mode === 'delivery' &&
           currentOrder.payment_status === 'paid'
             ? await apiRequest(
-                `/orders/${encodeURIComponent(orderId)}/tracking`,
+                `/orders/${encodeURIComponent(selectedOrderId)}/tracking`,
               )
             : null;
         if (active) {
@@ -105,14 +140,14 @@ export function Ticket({ orderId }) {
       active = false;
       window.clearInterval(timer);
     };
-  }, [orderId]);
+  }, [selectedOrderId]);
 
   const startPayment = async () => {
     setPaymentBusy(true);
     setPaymentError('');
     try {
       const result = await apiRequest(
-        `/orders/${encodeURIComponent(orderId)}/payments`,
+        `/orders/${encodeURIComponent(selectedOrderId)}/payments`,
         {
           method: 'POST',
           headers: { 'Idempotency-Key': crypto.randomUUID() },
@@ -138,10 +173,10 @@ export function Ticket({ orderId }) {
     setPaymentError('');
     try {
       await apiRequest(
-        `/orders/${encodeURIComponent(orderId)}/payments/verify`,
+        `/orders/${encodeURIComponent(selectedOrderId)}/payments/verify`,
         { method: 'POST' },
       );
-      const result = await apiRequest(`/orders/${encodeURIComponent(orderId)}`);
+      const result = await apiRequest(`/orders/${encodeURIComponent(selectedOrderId)}`);
       setOrder(result.order);
     } catch (requestError) {
       setPaymentError(
@@ -161,7 +196,7 @@ export function Ticket({ orderId }) {
     setError('');
     const form = new FormData(event.currentTarget);
     try {
-      await apiRequest(`/orders/${encodeURIComponent(orderId)}/reports`, {
+      await apiRequest(`/orders/${encodeURIComponent(selectedOrderId)}/reports`, {
         method: 'POST',
         body: JSON.stringify({
           category: form.get('category'),
@@ -170,7 +205,7 @@ export function Ticket({ orderId }) {
       });
       setReportMessage('Your report was sent to PrintFlow support.');
       setReportOpen(false);
-      const result = await apiRequest(`/orders/${encodeURIComponent(orderId)}/reports`);
+      const result = await apiRequest(`/orders/${encodeURIComponent(selectedOrderId)}/reports`);
       setReports(result.reports);
     } catch (requestError) {
       setError(
@@ -183,8 +218,7 @@ export function Ticket({ orderId }) {
     }
   };
 
-  const displayError =
-    error || (!orderId ? 'No order was selected.' : '');
+  const displayError = error;
   const delivery = order?.fulfillment_mode === 'delivery';
   return (
     <section className="view on" id="v-ticket">
@@ -348,7 +382,7 @@ export function Ticket({ orderId }) {
                     ) : (
                       <p className="note">
                         {tracking?.sharing
-                          ? 'Waiting for a fresh rider location. This page checks for updates every 10 seconds.'
+                          ? 'Location sharing is enabled, but no fresh GPS point has arrived yet. The rider needs to allow location access and keep the rider page open. This page checks every 10 seconds.'
                           : 'Live location is not currently being shared.'}
                       </p>
                     )}

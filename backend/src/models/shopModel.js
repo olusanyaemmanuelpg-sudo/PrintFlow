@@ -101,7 +101,7 @@ async function setAvailability(shopId, status) {
 
 async function listOrders(shopId) {
   const result = await pool.query(
-    `SELECT id, order_number, user_id, status, payment_status, total_kobo,
+    `SELECT id, order_number, user_id, upload_id, status, payment_status, total_kobo,
             currency, fulfillment_mode, created_at, updated_at
      FROM orders
      WHERE shop_id = $1

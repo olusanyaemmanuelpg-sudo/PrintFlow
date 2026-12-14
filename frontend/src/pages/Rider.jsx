@@ -103,6 +103,7 @@ export function Rider({ userName }) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [consentOffer, setConsentOffer] = useState(null);
+  const [locationStatus, setLocationStatus] = useState('idle');
   const activeJobId = job?.id;
   const jobStatus = job?.status;
 
@@ -118,6 +119,11 @@ export function Rider({ userName }) {
     setDeliveries(Number(earningsResult.earnings.completed_jobs));
     setOnline(availabilityResult.availability === 'online');
     const activeJob = activeJobResult.delivery_job;
+    setLocationStatus(
+      activeJob?.sharing && activeJob.status !== 'claimed'
+        ? 'waiting'
+        : 'idle',
+    );
     setJob(
       activeJob
         ? {
@@ -157,8 +163,11 @@ export function Rider({ userName }) {
     if (!activeJobId || jobStatus === 'claimed' || !job?.sharing) return undefined;
     if (!navigator.geolocation) return undefined;
 
+    let sendingLocation = false;
     const watchId = navigator.geolocation.watchPosition(
       async ({ coords }) => {
+        if (sendingLocation) return;
+        sendingLocation = true;
         try {
           await apiRequest(
             `/delivery-jobs/${encodeURIComponent(activeJobId)}/location`,
@@ -171,16 +180,24 @@ export function Rider({ userName }) {
               }),
             },
           );
+          setLocationStatus('sharing');
         } catch (requestError) {
+          if (requestError?.code === 'LOCATION_RATE_LIMITED') return;
+          setLocationStatus('error');
           setError(
             requestError instanceof Error
               ? requestError.message
               : 'Could not share your delivery location.',
           );
+        } finally {
+          sendingLocation = false;
         }
       },
-      () => setError('Allow location access to share your delivery progress.'),
-      { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 },
+      () => {
+        setLocationStatus('error');
+        setError('Allow location access to share your delivery progress.');
+      },
+      { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 },
     );
     return () => navigator.geolocation.clearWatch(watchId);
   }, [activeJobId, job?.sharing, jobStatus]);
@@ -234,6 +251,7 @@ export function Rider({ userName }) {
         { method: 'POST' },
       );
       setJob((current) => ({ ...current, status: result.delivery_job.status }));
+      setLocationStatus('waiting');
     } catch (requestError) {
       setError(
         requestError instanceof Error
@@ -279,6 +297,7 @@ export function Rider({ userName }) {
         },
       );
       setJob((current) => ({ ...current, sharing: result.sharing }));
+      setLocationStatus(result.sharing ? 'waiting' : 'idle');
     } catch (requestError) {
       setError(
         requestError instanceof Error
@@ -414,7 +433,11 @@ export function Rider({ userName }) {
                     </div>
                     {job.sharing && (
                       <p className="note">
-                        Location sharing is active. A map preview is not configured.
+                        {locationStatus === 'sharing'
+                          ? 'A fresh GPS point has been sent to the student.'
+                          : locationStatus === 'error'
+                            ? 'Could not send a GPS point. Check location permission and keep this page open.'
+                            : 'Consent is enabled. Waiting for the device to provide a GPS point; keep this page open.'}
                       </p>
                     )}
                     <p className="note">
