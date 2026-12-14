@@ -19,7 +19,8 @@ The repository contains a React 19 + Vite 8 frontend and a separate Express
 backend with PostgreSQL migrations and API-backed authentication, shop
 operations, rider operations, uploads, applications, quotes, unpaid orders,
 tracking, and support reports. Payment is not integrated. Remaining prototype
-areas include the home-page shop comparisons and admin user/order analytics.
+areas include home-page shop comparisons, admin order management/analytics,
+and support staff workflows. The staff-only user directory is live.
 The current state is:
 
 | Route | Prototype behavior | Backend required |
@@ -28,11 +29,11 @@ The current state is:
 | `order` | Private uploads are ClamAV-scanned; quotes and unpaid orders are server-backed. | Integrate provider checkout only after payment policy and provider selection. |
 | `ticket` | Owner-authorized order details/events, location polling, and persistent support reports; QR is unavailable. | Add QR validation and staff support handling. |
 | `vendor` | Shop membership, versioned prices/availability, shop-scoped orders, and authorized transitions use the API. | Integrate payment-backed fulfillment and delivery handoff. |
-| `rider` | Local availability, fixed offers/job, fixed earnings, static map, and demo code `4821`. | Replace the mock page with the rider APIs; rider role is the approval gate, and the backend enforces online status, exclusive claims, location consent/retention, and ledger accounting. |
+| `rider` | Offers, earnings, delivery claims, pickup/completion, and consented location use APIs. | Device-test consent/geolocation behavior and ensure cleanup runs hourly; rider role and delivery ownership are enforced by the API. |
 | `login` | Student and staff sign-in use backend password flows; staff require TOTP and registration uses Message Central OTP. | Confirm production SMS setup and MFA recovery. |
 | `forgot-password` / `reset-password` | Forms call backend SMS OTP routes and session revocation. | Test production SMS delivery and operational recovery. |
 | `apply-rider` / `apply-shop` | Private scanned evidence, policy acceptance, applications, staff decisions, and role grants are persistent. | Add withdrawal/aging policy and scoped reviewer permissions. |
-| `staff` / `admin` | Staff sign-in uses MFA; application review is live; user/order records and analytics remain samples. | Add live admin records, scoped permissions, and audit coverage. |
+| `staff` / `admin` | Staff MFA, application review, and paginated user directory are live; orders and analytics remain samples. | Add scoped permissions, live admin orders/analytics, support handling, and audit coverage. |
 | `account` | Browser-only user and role state; backend profile endpoints exist. | Connect profile and sign-out actions to `/api/v1/me` and the auth API; enforce permissions server-side. |
 
 The `Novac` label and checkout sheet in the frontend are a design prototype

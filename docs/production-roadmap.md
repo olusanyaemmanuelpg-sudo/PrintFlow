@@ -10,11 +10,11 @@ readiness.
 
 The current site combines working API-backed flows with remaining prototypes.
 Authentication, shop discovery/prices, scanned uploads, applications and staff
-decisions, server quotes/unpaid orders, vendor operations, ticket tracking, and
-support reports now use the backend. Payment, QR tickets, admin user/order
-management, staff support handling, and some rider UI behavior remain
-incomplete. Do not process real payments until the relevant launch gates below
-are complete.
+decisions, server quotes/unpaid orders, vendor and rider operations, ticket
+tracking, support reports, and a staff-only user directory now use the backend.
+Payment, QR tickets, admin order management/analytics, and staff support
+handling remain incomplete. Do not process real payments until the relevant
+launch gates below are complete.
 
 For detailed API shapes, database entities, PostgreSQL concurrency rules, and
 security principles, see [Backend and Data Requirements](./backend-technical-requirements.md).
@@ -26,7 +26,9 @@ not yet contain a production-ready marketplace or payment service, nor a
 general-purpose background worker. The Express backend includes PostgreSQL
 migrations, private object storage, a synchronous ClamAV scanner, application
 review, shop operations, quotes, unpaid order creation, rider APIs, and
-owner-authorized ticket tracking.
+owner-authorized ticket tracking. The repository includes a Railway-ready
+private ClamAV image and setup instructions; the production service still needs
+to be created and connected in Railway.
 
 | Area | Existing implementation | Required next step |
 | --- | --- | --- |
@@ -34,8 +36,8 @@ owner-authorized ticket tracking.
 | Authentication | Email/password, phone OTP, password reset, profile, refresh sessions, and staff TOTP are API-backed. | Confirm live SMS setup, MFA recovery, and scoped staff permissions. |
 | Shop/order flow | Private uploads are scanned; quotes and unpaid orders are server-backed. | Integrate verified payments before any shop fulfillment. |
 | Shop dashboard | Shop-scoped orders, versioned prices, availability, metrics, and transitions use APIs. | Add richer order detail and delivery handoff integration. |
-| Rider flow | Backend enforces approval, online eligibility, atomic claims, consented location, and ledger-backed earnings. | Finish rider UI availability/consent/recovery, schedule cleanup, and run PostgreSQL race tests. |
-| Admin | Application submissions/review and role grants are persistent and audited; users/orders/analytics remain sample data. | Implement staff scopes, live admin records, pagination, and server analytics. |
+| Rider flow | Backend APIs and UI support approval, online eligibility, atomic claims, consented location, and ledger-backed earnings. | Verify availability/consent/recovery on real devices, schedule cleanup, and run PostgreSQL race tests. |
+| Admin | Application review and the searchable, paginated staff user directory are live; order management and analytics remain sample data. | Add scoped staff permissions, live order management, server analytics, and broader audit coverage. |
 | Ticket/support | Owner-authorized order status/events, tracking, and support reports are API-backed; map rendering requires a Google Maps key. | Add QR validation and staff support handling. |
 
 The `Novac` checkout copy is an interface mock, not a confirmed or integrated
@@ -64,11 +66,11 @@ React state.
 | Order | Private upload and server quote/order flow; payment is deliberately unavailable. | Provider checkout and verified payment before fulfillment. |
 | Ticket | Owner-authorized order details/events, location polling, and persistent support reports; QR is unavailable. | Signed/opaque QR validation and staff handling of reports. |
 | Shop dashboard | Shop-scoped data, persisted prices/status, and authorized transitions. | Delivery handoff integration and payment-backed fulfillment. |
-| Rider app | Sample offers/job, local availability, demo delivery code and static map. Backend now supports availability, atomic claims, consented location, completion, and ledger APIs. | Connect the UI and browser geolocation to the backend; add map rendering and schedule `npm run db:cleanup-rider-locations` hourly. |
+| Rider app | Offers, earnings, claims, pickup, completion, and consented geolocation use backend APIs. | Validate browser geolocation/consent UX on devices and schedule `npm run db:cleanup-rider-locations` hourly. |
 | Sign in / account creation | Student and staff auth are API-backed; registration uses Message Central OTP. | Confirm live Message Central setup and operational recovery. |
 | Forgot/reset password | Forms call backend SMS OTP endpoints. | Test production SMS delivery and reset/session-revocation behavior. |
 | Account / applications | Applications, evidence, status, and approval role grants are persistent. | Add withdrawal/review aging policy if required. |
-| Staff login / admin review | Staff MFA and application decisions are API-backed; evidence access is signed and audited. | Add scoped staff permissions and live user/order review tools. |
+| Staff login / admin review | Staff MFA, application decisions, evidence access, and user directory are API-backed. | Add scoped staff permissions, live order/analytics views, and support handling. |
 
 ## Implementation order
 
@@ -113,6 +115,8 @@ retention.
 - Add private object storage for print files and application documents.
 - Add a background worker/queue for SMS notifications, file scanning/deletion,
   and reconciliation.
+- Deploy ClamAV as a private service reachable only by the API; budget at least
+  4 GiB RAM for its signature database and test cold-start/readiness behavior.
 - Establish API validation, stable error responses, pagination, request IDs,
   structured logging, and health/readiness endpoints.
 - Store secrets in a managed secret store; configure least-privilege
@@ -213,14 +217,18 @@ when it was placed.
 
 - Implemented: upload initiation/completion, private storage, size/type
   limits, synchronous ClamAV scanning, and fail-closed behavior.
+- Still required: configure R2 bucket CORS for each deployed frontend origin
+  and verify browser-signed uploads reach the scanner.
 - Implemented: seven-day upload expiry and cleanup command; application
   evidence is retained until decision and for seven days afterward.
 - Implemented: quote-backed unpaid order creation with idempotency, student
   order listing, owner-only events/tracking, and support reports.
 - Still required: content-based MIME validation, payment/cancellation policy,
   payment-backed transitions, and delivery job creation/handoff integration.
-- Order, Ticket, and Vendor are connected to the APIs; rider UI still needs
-  complete availability/consent/recovery integration.
+- Configure and verify a production ClamAV service, including private
+  networking, scanner resources, signature updates, and fail-closed behavior.
+- Order, Ticket, Vendor, and Rider use the APIs; validate the rider consent and
+  geolocation experience on real devices.
 
 **Acceptance checks:** no unscanned/unauthorized document can be downloaded;
 repeated order-create request with same key does not create duplicates; invalid
@@ -248,14 +256,12 @@ timeouts reconcile to a known state; ledger entries balance.
 
 ### Phase 8 — Shop dashboard and fulfillment
 
-- Implement shop-scoped order lists, dashboard metrics, availability, and
-  price APIs.
-- Implement explicit transitions: accept, printing, ready, handed to rider, or
-  collected, according to fulfillment and cancellation rules.
-- Update [Vendor.jsx](../src/Vendor.jsx) to load server records and submit
-  transitions; show loading, empty, stale, and error states.
-- Ensure shop status updates create order status history and trigger
-  notifications via the transactional outbox.
+- Implemented: shop-scoped order lists, dashboard metrics, availability,
+  versioned prices, and authorized status transitions.
+- Still required: payment-gated fulfillment and the delivery handoff
+  integration; transitions must not enable printing before verified payment.
+- Add notifications through a transactional outbox so status updates are
+  durable and retryable.
 
 **Acceptance checks:** shop A cannot read or change shop B's orders; duplicate
 transition requests do not create duplicate events; paid status is required
@@ -263,9 +269,9 @@ before printing.
 
 ### Phase 9 — Rider dispatch and delivery
 
-- Implemented the rider-role approval gate, online availability, eligible offers,
-  single-active-delivery enforcement, and atomic claims with a PostgreSQL
-  concurrency test.
+- Implemented the rider-role approval gate, online availability, eligible
+  offers, single-active-delivery enforcement, and atomic claims with a
+  PostgreSQL concurrency test.
 - Implemented pickup, assigned-rider location updates, and completion. Location
   sharing requires claim-time consent, can be revoked, is rate-limited to one
   update per five seconds, exposes only fresh points to the order owner, and
@@ -276,8 +282,10 @@ before printing.
   disbursement; this API does not move funds.
 - Schedule `npm run db:cleanup-rider-locations` at least hourly to remove
   expired points from abandoned deliveries.
-- Replace local offer/earnings/map/demo-code behavior in [Rider.jsx](../src/Rider.jsx)
-  and [Ticket.jsx](../src/Ticket.jsx).
+- Implemented API-backed rider offers, earnings, claims, pickup, completion,
+  consented location sharing, and owner-authorized ticket tracking.
+- Still required: validate browser geolocation and consent UX on real devices,
+  and schedule the hourly cleanup command in each production environment.
 
 **Acceptance checks:** simultaneous claim tests yield one winner; wrong codes
 are rate-limited; another rider cannot complete a job; completed jobs cannot be
@@ -306,9 +314,9 @@ notification retries do not duplicate financial actions.
 
 ### Phase 11 — Admin dashboard, analytics, and audit
 
-- Replace the admin sample records with paginated user, user-detail, and
-  order-history APIs; support searching/filtering and show each user's
-  completed orders.
+- Implemented: staff-only paginated user directory with search and role
+  filtering.
+- Add authorized user order-history APIs and show each user's completed orders.
 - Add authorized order search across users, including status, shop, rider, and
   date filters.
 - Build operational analytics from server-side aggregates: order volume,

@@ -40,6 +40,28 @@ accepts the older `MESSAGE_CENTRAL_KEY` variable as the Auth Token. Configure
 `MESSAGE_CENTRAL_BASE_URL` only when Message Central instructs you to use a
 different API host.
 
+### Production ClamAV on Railway
+
+Create a separate Railway service named `clamav` from this repository and set
+its Dockerfile path to `deploy/clamav/Dockerfile`. Keep the service in the same
+Railway project environment as the API, use private networking, and do not
+assign it a public domain. The official ClamAV image runs `clamd` on TCP port
+3310, updates its signature database with FreshClam, and is configured to
+accept 30 MiB streams/files (the API upload limit is 25 MiB).
+
+Set these variables on the backend service:
+
+```env
+CLAMAV_HOST=clamav.railway.internal
+CLAMAV_PORT=3310
+```
+
+Budget at least 4 GiB of RAM for ClamAV and allow several minutes for its
+signature database to load after a cold start. `clamd` TCP has no
+authentication, so never expose port 3310 publicly. Railway must keep both
+services in the same environment; deploy the ClamAV service before enabling
+uploads on the API. The API deliberately fails closed if ClamAV is unreachable.
+
 Use the Message Central Test Pad to confirm the account can deliver to your
 Nigerian number, then ensure the account has sufficient balance for real
 verification messages. A successful test does not guarantee delivery on every

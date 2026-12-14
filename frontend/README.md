@@ -18,9 +18,10 @@ the backend API. Uploads require a reachable ClamAV `clamd` service; the API
 fails closed if the scanner is unavailable. Schedule the backend's
 `npm run db:cleanup-uploads` at least daily.
 
-Payment/checkout, QR tickets, admin user/order listings, and staff support
-handling are not implemented. Orders are explicitly unpaid and shops must not
-begin fulfillment. Set `VITE_GOOGLE_MAPS_API_KEY` to render ticket tracking on
+Payment/checkout, QR tickets, admin order/analytics views, and staff support
+handling are not implemented. The admin user directory is live. Orders are
+explicitly unpaid and shops must not begin fulfillment. Set
+`VITE_GOOGLE_MAPS_API_KEY` to render ticket tracking on
 Google Maps; the map provider receives the coordinates displayed on the ticket
 and may charge for usage. Without the key, the ticket displays the latest
 authorized coordinates without loading a third-party map.
