@@ -193,8 +193,8 @@ async function updateShopApproval(client, shopId, status) {
   if (!shopId) return;
   await client.query(
     `UPDATE shops
-     SET approval_status = $2,
-         availability_status = CASE WHEN $2 = 'approved' THEN 'offline'
+     SET approval_status = $2::varchar,
+         availability_status = CASE WHEN $2::varchar = 'approved' THEN 'offline'
                                     ELSE availability_status END,
          updated_at = now()
      WHERE id = $1`,
