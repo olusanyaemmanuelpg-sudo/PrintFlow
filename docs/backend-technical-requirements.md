@@ -2,45 +2,46 @@
 
 ## 1. Purpose and product scope
 
-This document defines the backend needed to turn the current PrintFlow OAU
-React prototype into a functional website. The prototype currently demonstrates
-student ordering, shop price comparison, checkout, tickets, shop operations,
-rider delivery, role applications, and staff review. Its data and approvals
-currently live in browser state and reset on refresh; payment and identity
-verification are demonstrations, not production integrations.
+This document records the backend requirements and current implementation for
+PrintFlow OAU. Student ordering, shop price comparison, tickets, shop
+operations, rider workflows, role applications, and staff review are partly or
+fully API-backed. Payments and automatic rider-job creation are not integrated,
+and production deployment still requires operational verification.
 
 The backend must provide persistent records, trusted server-side pricing and
 state transitions, secure access to uploaded documents, and reliable payment
-and delivery workflows.
+and delivery workflows. Payment and automatic delivery-job creation are not
+yet available.
 
 ### 1.1 Current implementation baseline
 
 The repository contains a React 19 + Vite 8 frontend and a separate Express
 backend with PostgreSQL migrations and API-backed authentication, shop
 operations, rider operations, uploads, applications, quotes, unpaid orders,
-tracking, and support reports. Payment is not integrated. Remaining prototype
-areas include home-page shop comparisons, admin order management/analytics,
-and support staff workflows. The staff-only user directory is live.
+tracking, signed delivery handoff validation, support reports, and scoped staff
+operations. Payment and automatic rider-job creation are not integrated.
 The current state is:
 
-| Route | Prototype behavior | Backend required |
+| Route | Current behavior | Remaining work |
 | --- | --- | --- |
-| `home` | Sample shop comparisons and navigation. | Replace remaining sample values with live server quote comparisons. |
+| `home` | Approved shops and saved prices/availability load from the API. | Verify production shop records and saved prices. |
 | `order` | Private uploads are ClamAV-scanned; quotes and unpaid orders are server-backed. | Integrate provider checkout only after payment policy and provider selection. |
-| `ticket` | Owner-authorized order details/events, location polling, and persistent support reports; QR is unavailable. | Add QR validation and staff support handling. |
-| `vendor` | Shop membership, versioned prices/availability, shop-scoped orders, and authorized transitions use the API. | Integrate payment-backed fulfillment and delivery handoff. |
-| `rider` | Offers, earnings, delivery claims, pickup/completion, and consented location use APIs. | Device-test consent/geolocation behavior and ensure cleanup runs hourly; rider role and delivery ownership are enforced by the API. |
+| `ticket` | Owner-authorized order details/events, location polling, persistent support reports, and signed delivery QR for eligible paid jobs. | Review support-action audit coverage; pickup QR is not implemented. |
+| `vendor` | Shop membership, versioned prices/availability, shop-scoped orders, and authorized transitions use the API. | Integrate payment-backed fulfillment and delivery-job creation. |
+| `rider` | Offers, earnings, delivery claims, pickup/completion, consented location, and QR-plus-code handoff use APIs. | Connect delivery-job creation using the selected full-delivery-fee payout, device-test consent/geolocation, and ensure cleanup runs hourly. |
 | `login` | Student and staff sign-in use backend password flows; staff require TOTP and registration uses Message Central OTP. | Confirm production SMS setup and MFA recovery. |
 | `forgot-password` / `reset-password` | Forms call backend SMS OTP routes and session revocation. | Test production SMS delivery and operational recovery. |
-| `apply-rider` / `apply-shop` | Private scanned evidence, policy acceptance, applications, staff decisions, and role grants are persistent. | Add withdrawal/aging policy and scoped reviewer permissions. |
-| `staff` / `admin` | Staff MFA, application review, and paginated user directory are live; orders and analytics remain samples. | Add scoped permissions, live admin orders/analytics, support handling, and audit coverage. |
-| `account` | Browser-only user and role state; backend profile endpoints exist. | Connect profile and sign-out actions to `/api/v1/me` and the auth API; enforce permissions server-side. |
+| `apply-rider` / `apply-shop` | Private scanned evidence, policy acceptance, applications, scoped staff decisions, and role grants are persistent. | Add withdrawal/aging policy and broader audit review. |
+| `staff` / `admin` | Staff MFA, scoped roles/invitations/recovery, application review, user directory, live orders/analytics, and support triage are API-backed. | Complete access review and broader audit coverage. |
+| `account` | Profile, role data, application status, and sign-out use authenticated backend APIs. | Test session and recovery behavior in the production environment. |
 
-The `Novac` label and checkout sheet in the frontend are a design prototype
-only. Novac must not be treated as a live integration until a provider is
-selected and sandbox/backend contracts are approved. Likewise, fixed QR,
-OTP/MFA, order, and delivery-code values must be removed before real accounts
-or production data are enabled.
+Payment is not integrated; do not treat any provider as selected or live until
+the provider, policy, and sandbox/backend contracts are approved. Demo QR
+patterns and fixed delivery codes have been removed. The delivery QR is a
+short-lived signed token used only for rider handoff and is not a pickup ticket.
+The selected rider payout policy is 100% of the customer-facing delivery fee
+for a completed rider delivery. No code creates delivery jobs from paid orders
+yet, so this policy is not active until a payment-confirmation workflow exists.
 
 Current implementation notes: authenticated users can create quotes and
 unpaid orders, and the frontend does not attempt payment. Upload completion
@@ -193,10 +194,11 @@ before fulfillment.
 
 Files should be private, encrypted at rest, size-limited, type-checked by
 content (not only extension), malware-scanned, and served through short-lived
-signed URLs after authorization. Current scanning uses ClamAV synchronously;
-content-based MIME validation remains required. Unattached uploads expire after
-seven days. Application evidence is retained while pending and for seven days
-after a decision.
+signed URLs after authorization. Current scanning uses ClamAV synchronously
+with content-based checks for supported PDF, JPEG, PNG, and DOCX uploads.
+Unattached uploads expire after seven days. Application evidence is retained
+while pending and for seven days after a decision. Production ClamAV and
+storage configuration still require deployment verification.
 
 ### Payments
 
@@ -572,20 +574,21 @@ reason, timestamp, and audit event.
   payouts?
 - Are shops paid directly by the provider or through a platform settlement
   ledger?
-- What are the exact cancellation, refund, dispute, commission, and rider
-  payout rules?
+- What are the exact cancellation, refund, dispute, and commission rules?
+  Rider payout is selected as 100% of the customer-facing delivery fee.
 - Which file types, maximum size/page count, and deletion window are allowed?
 - Can a user own multiple shops or hold both shop and rider roles?
-- What staff roles and approval evidence are required?
+- What approval evidence and review rules are required for the selected staff
+  roles (administrator, reviewer, support)?
 - What hosting region, data-protection obligations, availability target, RPO,
   and RTO apply?
 
-## 14. Current prototype limitations
+## 14. Current launch limitations
 
-The React prototype is a UI/demo, not a production backend. Login, OTP,
-approval review, shop prices, orders, rider claims, delivery codes, and payment
-confirmation currently use client-side state or demo values. In particular,
-the prototype's staff verification code and delivery code must not be used as
-real credentials. Production readiness requires implementing the server-side
-controls and data model in this document before real accounts, documents, or
-payments are used.
+The repository includes backend-authoritative authentication, OTP, staff MFA,
+application review, shop prices, unpaid orders, rider claims, delivery codes,
+and signed QR validation for assigned paid delivery jobs. Payment is not
+integrated, and no workflow currently creates delivery jobs from paid orders.
+The deployment still needs production ClamAV/R2 configuration, scheduled
+cleanup, live SMS verification, database migration/integration checks, backups,
+monitoring, and real-device validation before launch.

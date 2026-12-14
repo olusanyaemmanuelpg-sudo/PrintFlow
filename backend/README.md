@@ -62,6 +62,56 @@ authentication, so never expose port 3310 publicly. Railway must keep both
 services in the same environment; deploy the ClamAV service before enabling
 uploads on the API. The API deliberately fails closed if ClamAV is unreachable.
 
+Configure the R2 bucket's CORS rules in Cloudflare Dashboard → R2 → bucket →
+Settings → CORS. Start from [`deploy/r2-cors.example.json`](../deploy/r2-cors.example.json),
+replace `https://YOUR-FRONTEND-DOMAIN` with the exact production hostname, and
+add each exact staging or preview origin that needs uploads. Do not use
+wildcard origins. The browser uploads with `PUT` and the signed `Content-Type`;
+allow `PUT` and `Content-Type`. A browser CORS failure happens before the API
+can scan the file. Verify a real browser upload in each environment and then
+confirm the API marks it clean.
+
+`GET /health` is a liveness check. Configure the platform to use `GET /ready`
+for readiness: it checks PostgreSQL and, in production, ClamAV's `PONG` response.
+Responses include a request ID; structured logs carry the same ID without
+logging request bodies, tokens, or search terms.
+
+### Staff scopes and operations
+
+Migration `009_staff_admin_support.sql` creates staff scopes and support
+workflow fields. Apply migrations with `npm run db:migrate` before deploying
+the new API version. Existing staff are retained as administrators. New staff
+must be invited by an administrator and accept the single-use link while
+signed in to the invited existing account; links expire after 72 hours and
+should be delivered privately. Invite acceptance creates an MFA factor and
+revokes old sessions. An administrator can reset a staff member's MFA; this
+revokes that member's sessions and returns a new enrollment URI once, which
+must be delivered privately.
+
+Staff scopes:
+
+- `administrator`: user directory, all analytics, read-only order history,
+  application review, support handling, staff invitations and MFA recovery.
+- `reviewer`: application review and decisions.
+- `support`: read-only order history and support report triage/resolution.
+
+Order support screens do not change payment or fulfillment state. Support
+report state changes and staff invitation/MFA actions are audited.
+
+Schedule the following commands in the same production environment as the API:
+
+- `npm run db:cleanup-rider-locations` at least hourly.
+- `npm run db:cleanup-uploads` at least daily.
+
+For Railway Cron services, use `0 * * * *` for rider locations and
+`30 2 * * *` for uploads (UTC). Each scheduled service needs the backend
+environment variables and database access, but must not expose an HTTP domain.
+Confirm each run succeeds in the platform logs.
+
+Backups, restore drills, provider balance/delivery checks, and real-device
+geolocation validation still require actions in the corresponding cloud
+accounts and physical devices; repository changes cannot perform those checks.
+
 Use the Message Central Test Pad to confirm the account can deliver to your
 Nigerian number, then ensure the account has sufficient balance for real
 verification messages. A successful test does not guarantee delivery on every
@@ -128,6 +178,10 @@ record an external payout using `POST /api/v1/riders/:riderId/payouts` with
 `amount_kobo` and a unique payout `reference`; the endpoint records and
 reconciles an already-sent payout but does not transfer funds. Read the
 resulting balance and history summary from `GET /api/v1/riders/me/earnings`.
+The selected payout rule is 100% of the customer-facing delivery fee for a
+completed rider delivery. Automatic job creation from paid orders is not
+connected yet, so this policy is not active until payment confirmation is
+implemented.
 
 Applications are submitted at `POST /api/v1/applications/riders` and
 `POST /api/v1/applications/shops`; staff review is protected by staff MFA and

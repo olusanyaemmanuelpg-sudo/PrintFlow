@@ -8,13 +8,16 @@ It is ordered by dependency: decisions and infrastructure first, then identity
 and data ownership, then marketplace transactions, and finally operational
 readiness.
 
-The current site combines working API-backed flows with remaining prototypes.
-Authentication, shop discovery/prices, scanned uploads, applications and staff
-decisions, server quotes/unpaid orders, vendor and rider operations, ticket
-tracking, support reports, and a staff-only user directory now use the backend.
-Payment, QR tickets, admin order management/analytics, and staff support
-handling remain incomplete. Do not process real payments until the relevant
-launch gates below are complete.
+The current site combines working API-backed flows with remaining launch
+gates. Authentication, live shop prices, scanned uploads, applications and
+staff decisions, server quotes/unpaid orders, vendor and rider operations,
+ticket tracking, signed delivery handoff validation, support reports, scoped
+staff access, audited support triage, and live admin order/analytics views now
+use the backend.
+Payment and automatic rider-job creation remain unavailable. Production
+infrastructure, operational controls, and real-device validation are also
+outstanding. Do not process real payments until the relevant launch gates
+below are complete.
 
 For detailed API shapes, database entities, PostgreSQL concurrency rules, and
 security principles, see [Backend and Data Requirements](./backend-technical-requirements.md).
@@ -33,12 +36,12 @@ to be created and connected in Railway.
 | Area | Existing implementation | Required next step |
 | --- | --- | --- |
 | Navigation and account state | Sessions and `/api/v1/me` restore account roles; route guards are client-side presentation. | Continue enforcing all access through API authorization. |
-| Authentication | Email/password, phone OTP, password reset, profile, refresh sessions, and staff TOTP are API-backed. | Confirm live SMS setup, MFA recovery, and scoped staff permissions. |
+| Authentication | Email/password, phone OTP, password reset, profile, refresh sessions, staff TOTP, scoped staff roles, invitations, and MFA recovery are API-backed. | Verify production SMS delivery and operational recovery procedures. |
 | Shop/order flow | Private uploads are scanned; quotes and unpaid orders are server-backed. | Integrate verified payments before any shop fulfillment. |
 | Shop dashboard | Shop-scoped orders, versioned prices, availability, metrics, and transitions use APIs. | Add richer order detail and delivery handoff integration. |
-| Rider flow | Backend APIs and UI support approval, online eligibility, atomic claims, consented location, and ledger-backed earnings. | Verify availability/consent/recovery on real devices, schedule cleanup, and run PostgreSQL race tests. |
-| Admin | Application review and the searchable, paginated staff user directory are live; order management and analytics remain sample data. | Add scoped staff permissions, live order management, server analytics, and broader audit coverage. |
-| Ticket/support | Owner-authorized order status/events, tracking, and support reports are API-backed; map rendering requires a Google Maps key. | Add QR validation and staff support handling. |
+| Rider flow | Backend APIs and UI support approval, online eligibility, atomic claims, consented location, ledger-backed earnings, and QR-plus-code handoff validation. | Connect paid-order job creation using the selected full-delivery-fee payout; verify consent/recovery on devices, schedule cleanup, and run PostgreSQL race tests. |
+| Admin | Application review, scoped staff roles, invitations/MFA recovery, live order search/history, PostgreSQL analytics, support triage, and the staff user directory are API-backed. | Complete broader audit coverage and production access review. |
+| Ticket/support | Owner-authorized order status/events, tracking, support reports, and signed delivery handoff QR are API-backed. | Complete support-action audit review and configure a real map provider if map display is needed. |
 
 The `Novac` checkout copy is an interface mock, not a confirmed or integrated
 payment implementation. Selection of an NGN provider, including Novac, is a
@@ -60,17 +63,17 @@ React state.
 
 ## Page-by-page current-state summary
 
-| Page/area | What the prototype shows | What must become real |
+| Page/area | Current behavior | Remaining work |
 | --- | --- | --- |
-| Home | Sample shops/prices and links to ordering, applications, and staff login. | Public shop data, real prices/availability, accurate links and policies. |
+| Home | Public approved-shop data and saved prices/availability load from the API; payment and rider dispatch limitations are stated. | Validate public data and rates against production configuration. |
 | Order | Private upload and server quote/order flow; payment is deliberately unavailable. | Provider checkout and verified payment before fulfillment. |
-| Ticket | Owner-authorized order details/events, location polling, and persistent support reports; QR is unavailable. | Signed/opaque QR validation and staff handling of reports. |
+| Ticket | Owner-authorized order details/events, location polling, persistent support reports, and a signed delivery QR for eligible paid deliveries. | Support-action audit review; pickup QR is not implemented. |
 | Shop dashboard | Shop-scoped data, persisted prices/status, and authorized transitions. | Delivery handoff integration and payment-backed fulfillment. |
-| Rider app | Offers, earnings, claims, pickup, completion, and consented geolocation use backend APIs. | Validate browser geolocation/consent UX on devices and schedule `npm run db:cleanup-rider-locations` hourly. |
+| Rider app | Offers, earnings, claims, pickup, completion, consented geolocation, and ticket-plus-code handoff validation use backend APIs. | Connect paid-order job creation using the selected full-delivery-fee payout, validate consent/geolocation on devices, and schedule `npm run db:cleanup-rider-locations` hourly. |
 | Sign in / account creation | Student and staff auth are API-backed; registration uses Message Central OTP. | Confirm live Message Central setup and operational recovery. |
 | Forgot/reset password | Forms call backend SMS OTP endpoints. | Test production SMS delivery and reset/session-revocation behavior. |
 | Account / applications | Applications, evidence, status, and approval role grants are persistent. | Add withdrawal/review aging policy if required. |
-| Staff login / admin review | Staff MFA, application decisions, evidence access, and user directory are API-backed. | Add scoped staff permissions, live order/analytics views, and support handling. |
+| Staff login / admin review | Staff MFA, scoped permissions, invitations/recovery, application decisions, evidence access, user directory, live orders/analytics, and support triage are API-backed. | Review production access and complete broader audit coverage. |
 
 ## Implementation order
 
@@ -87,7 +90,8 @@ model and payment flow:
   phone verification/recovery by SMS through Message Central; confirm any additional
   OAU eligibility or identity checks before launch.
 - Choose an NGN-capable payment provider, settlement model, refund/dispute
-  owner, platform fees, and rider/shop payout handling.
+  owner, platform fees, and shop payout handling. The selected rider policy is
+  100% of the customer-facing delivery fee for each completed rider-delivery.
 - Define shop pricing units, paper-size multipliers, delivery fees, quote
   expiry, and how price changes affect existing quotes.
 - Define order cancellation rules, shop acceptance timeouts, fulfillment
@@ -190,8 +194,8 @@ text; old sessions are revoked as specified.
   shop in the same transaction. Rejection does not grant access.
 - Implemented: Apply and Admin application views use the API and require
   acceptance of [the application policy](../frontend/public/application-policy.html).
-- Still required before launch: scoped staff permissions, staff invitations,
-  application withdrawal/aging rules, and broader audit review.
+- Still required before launch: application withdrawal/aging rules and broader
+  audit review.
 - Ensure approving one person's application never changes another user's role.
 
 **Acceptance checks:** only the assigned reviewer can decide applications;
@@ -204,8 +208,8 @@ data; rejected users cannot enter shop/rider APIs.
   versioned prices, dashboard, and authorized order transitions.
 - Implemented: server-calculated, 15-minute quotes with itemized kobo values
   and price-version checks. Order displays server quotes as authoritative.
-- Implemented: Vendor dashboard uses live shop API data. Home still contains
-  sample shop comparisons and is not authoritative.
+- Implemented: Vendor dashboard and Home use live shop API data and saved
+  prices.
 - Product assumption to confirm: quotes currently use the existing supported
   size multipliers, delivery-fee table, and user-entered page count.
 
@@ -223,8 +227,11 @@ when it was placed.
   evidence is retained until decision and for seven days afterward.
 - Implemented: quote-backed unpaid order creation with idempotency, student
   order listing, owner-only events/tracking, and support reports.
-- Still required: content-based MIME validation, payment/cancellation policy,
-  payment-backed transitions, and delivery job creation/handoff integration.
+- Implemented: content-based MIME validation for supported PDF, JPEG, PNG, and
+  DOCX uploads.
+- Still required: payment/cancellation policy, payment-backed transitions,
+  and delivery-job creation. Signed QR validation is implemented for an
+  assigned, paid job, but no production dispatch source creates those jobs.
 - Configure and verify a production ClamAV service, including private
   networking, scanner resources, signature updates, and fail-closed behavior.
 - Order, Ticket, Vendor, and Rider use the APIs; validate the rider consent and
@@ -258,8 +265,8 @@ timeouts reconcile to a known state; ledger entries balance.
 
 - Implemented: shop-scoped order lists, dashboard metrics, availability,
   versioned prices, and authorized status transitions.
-- Still required: payment-gated fulfillment and the delivery handoff
-  integration; transitions must not enable printing before verified payment.
+- Still required: payment-gated fulfillment and delivery-job creation;
+  transitions must not enable printing before verified payment.
 - Add notifications through a transactional outbox so status updates are
   durable and retryable.
 
@@ -284,8 +291,11 @@ before printing.
   expired points from abandoned deliveries.
 - Implemented API-backed rider offers, earnings, claims, pickup, completion,
   consented location sharing, and owner-authorized ticket tracking.
+- Implemented signed QR validation for an assigned, paid delivery; completing
+  the handoff still requires the existing six-digit code.
 - Still required: validate browser geolocation and consent UX on real devices,
-  and schedule the hourly cleanup command in each production environment.
+  schedule the hourly cleanup command in each production environment, and
+  connect paid orders to delivery-job creation using the selected payout rule.
 
 **Acceptance checks:** simultaneous claim tests yield one winner; wrong codes
 are rate-limited; another rider cannot complete a job; completed jobs cannot be
@@ -297,12 +307,13 @@ consume the owner-only tracking endpoint and use a real map provider.
 - Generate unique, non-guessable public order references; authorize ticket
   access against the customer session or a deliberately designed limited
   ticket-sharing mechanism.
-- Replace the decorative QR pattern with a real, signed/opaque ticket payload
-  that contains no sensitive information. Validate scans server-side.
+- Implemented: signed short-lived delivery QR payloads contain no customer
+  details and are validated server-side against the assigned paid job.
 - Implemented: owner-authorized order event history, bounded tracking polling,
   and persistent owner support reports.
-- Still required: staff support queue/handling, audit history for support
-  actions, and QR validation.
+- Implemented: staff support queue/triage and resolution.
+- Support status changes are audited; broader staff-access audit coverage
+  remains. Pickup QR is not implemented.
 - Send email/SMS/in-app notifications for verification, order/payment
   progress, delivery, application decisions, password reset, and support.
 - Use outbox + retryable workers so a notification failure does not roll back
@@ -315,15 +326,11 @@ notification retries do not duplicate financial actions.
 ### Phase 11 — Admin dashboard, analytics, and audit
 
 - Implemented: staff-only paginated user directory with search and role
-  filtering.
-- Add authorized user order-history APIs and show each user's completed orders.
-- Add authorized order search across users, including status, shop, rider, and
-  date filters.
-- Build operational analytics from server-side aggregates: order volume,
-  completion/cancellation rate, completed order value, active users, and
-  shop/rider performance over explicit date ranges.
-- Scope access by staff permission, minimize personal data returned, and audit
-  access to user details, order records, exports, and staff actions.
+  filtering, authorized order history/search, and PostgreSQL-backed analytics.
+- Implemented: order/support/staff tabs are scoped to staff permissions, and
+  analytics display server-side aggregates.
+- Still required: audit access to user details, order records, exports, and
+  staff actions; minimize and periodically review returned personal data.
 - Include loading, empty, error, and pagination states; do not present local
   sample data or client-calculated values as live company analytics.
 
@@ -370,11 +377,12 @@ records; access and exports are auditable.
 
 ## Cross-page completion checklist
 
-- **Home:** no hard-coded availability or sample pricing presented as live.
+- **Home:** no hard-coded availability or sample pricing presented as live;
+  payment and delivery-dispatch limitations are explicit.
 - **Order:** real secure document upload, authoritative quote, durable order,
   backend checkout, explicit errors and retry behavior.
-- **Ticket:** real order details/status, authorized QR, persistent support
-  report, no exposed reusable secret.
+- **Ticket:** real order details/status, authorized delivery QR, persistent
+  support report, no exposed reusable secret; pickup QR remains unavailable.
 - **Shop:** real shop membership, prices, online state, order queue, safe status
   transitions, revenue derived from financial records.
 - **Rider:** verified role, exclusive job claims, protected delivery code,
