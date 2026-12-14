@@ -286,8 +286,21 @@ nav a.on {
   padding: 14px;
   cursor: default;
 }
+button.shop {
+  cursor: pointer;
+}
+.shop.sel {
+  border-color: var(--btn);
+  background: var(--tint);
+}
 .shop b {
   font-weight: 700;
+}
+.shop .pr {
+  font: 800 22px 'Bricolage Grotesque';
+  text-align: right;
+  grid-row: span 2;
+  align-self: center;
 }
 .shop small {
   color: var(--mute);
