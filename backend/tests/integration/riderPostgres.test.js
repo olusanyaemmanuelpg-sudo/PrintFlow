@@ -26,7 +26,7 @@ test(
       staff: crypto.randomUUID(),
       shop: crypto.randomUUID(),
       upload: crypto.randomUUID(),
-      quote: crypto.randomUUID(),
+      quotes: [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()],
       orders: [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()],
       jobs: [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()],
     };
@@ -76,15 +76,15 @@ test(
            VALUES ($1, $2, $3, now() + interval '1 day')`,
           [ids.upload, ids.student, `rider-test/${ids.upload}`],
         );
-        await client.query(
-          `INSERT INTO quotes (
-             id, user_id, shop_id, shop_price_version, specs,
-             subtotal_kobo, delivery_fee_kobo, total_kobo, expires_at
-           )
-           VALUES ($1, $2, $3, 1, '{}', 1000, 100, 1100, now() + interval '1 day')`,
-          [ids.quote, ids.student, ids.shop],
-        );
         for (const [index, orderId] of ids.orders.entries()) {
+          await client.query(
+            `INSERT INTO quotes (
+               id, user_id, shop_id, shop_price_version, specs,
+               subtotal_kobo, delivery_fee_kobo, total_kobo, expires_at
+             )
+             VALUES ($1, $2, $3, 1, '{}', 1000, 100, 1100, now() + interval '1 day')`,
+            [ids.quotes[index], ids.student, ids.shop],
+          );
           await client.query(
             `INSERT INTO orders (
                id, order_number, user_id, shop_id, upload_id, quote_id, specs,
@@ -99,7 +99,7 @@ test(
               ids.student,
               ids.shop,
               ids.upload,
-              ids.quote,
+              ids.quotes[index],
             ],
           );
           await client.query(
@@ -339,7 +339,9 @@ test(
         await cleanup.query('DELETE FROM orders WHERE id = ANY($1::uuid[])', [
           ids.orders,
         ]);
-        await cleanup.query('DELETE FROM quotes WHERE id = $1', [ids.quote]);
+        await cleanup.query('DELETE FROM quotes WHERE id = ANY($1::uuid[])', [
+          ids.quotes,
+        ]);
         await cleanup.query('DELETE FROM uploads WHERE id = $1', [ids.upload]);
         await cleanup.query('DELETE FROM shops WHERE id = $1', [ids.shop]);
         await cleanup.query(
