@@ -184,7 +184,8 @@ async function listOrderEvents(orderId, userId) {
 async function findDeliveryJobForOrder(client, orderId) {
   const result = await client.query(
     `SELECT id, status, delivery_code_hash, delivery_code_ciphertext,
-            delivery_code_expires_at, failed_attempt_count
+            delivery_code_expires_at, failed_attempt_count,
+            ticket_validated_at
      FROM delivery_jobs
      WHERE order_id = $1
      FOR UPDATE`,

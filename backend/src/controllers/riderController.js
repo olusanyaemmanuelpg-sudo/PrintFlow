@@ -39,6 +39,15 @@ async function getActiveRiderJob(req, res, next) {
   }
 }
 
+async function getMyActiveRiderJob(req, res, next) {
+  try {
+    const deliveryJob = await riderModel.getActiveJobForRider(req.authUser.id);
+    return res.json({ delivery_job: deliveryJob });
+  } catch (error) {
+    return next(error);
+  }
+}
+
 async function setRiderAvailability(req, res, next) {
   if (typeof req.body?.online !== 'boolean') {
     return res.status(400).json({
@@ -252,6 +261,22 @@ async function completeDelivery(req, res, next) {
         },
       });
     }
+    if (result.kind === 'payment_required') {
+      return res.status(409).json({
+        error: {
+          code: 'PAYMENT_REQUIRED',
+          message: 'A paid order is required before delivery can be completed.',
+        },
+      });
+    }
+    if (result.kind === 'ticket_required') {
+      return res.status(409).json({
+        error: {
+          code: 'DELIVERY_TICKET_REQUIRED',
+          message: 'Scan the customer’s delivery ticket before confirming delivery.',
+        },
+      });
+    }
     if (result.kind === 'locked') {
       return res.status(423).json({
         error: {
@@ -271,6 +296,53 @@ async function completeDelivery(req, res, next) {
     return res.json({
       delivery_job: { id: req.params.jobId, status: 'completed' },
     });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function validateDeliveryTicket(req, res, next) {
+  const token = req.body?.ticket_token;
+  if (typeof token !== 'string' || token.length > 2048) {
+    return res.status(400).json({
+      error: {
+        code: 'INVALID_DELIVERY_TICKET',
+        message: 'Scan a valid customer delivery ticket.',
+      },
+    });
+  }
+
+  try {
+    const result = await riderService.validateDeliveryTicket(
+      req.params.jobId,
+      req.authUser.id,
+      token,
+    );
+    if (result.kind === 'invalid_ticket') {
+      return res.status(400).json({
+        error: {
+          code: 'INVALID_DELIVERY_TICKET',
+          message: 'This delivery ticket is invalid or expired.',
+        },
+      });
+    }
+    if (result.kind === 'payment_required') {
+      return res.status(409).json({
+        error: {
+          code: 'PAYMENT_REQUIRED',
+          message: 'This order is not eligible for delivery handoff.',
+        },
+      });
+    }
+    if (result.kind === 'inactive') {
+      return res.status(409).json({
+        error: {
+          code: 'JOB_NOT_ACTIVE',
+          message: 'This delivery is not active.',
+        },
+      });
+    }
+    return res.json({ validated: true });
   } catch (error) {
     return next(error);
   }
@@ -349,6 +421,7 @@ module.exports = {
   claimDeliveryJob,
   completeDelivery,
   getActiveRiderJob,
+  getMyActiveRiderJob,
   getRiderEarnings,
   getRiderAvailability,
   listRiderOffers,
@@ -357,4 +430,5 @@ module.exports = {
   recordRiderLocation,
   setRiderAvailability,
   updateLocationConsent,
+  validateDeliveryTicket,
 };

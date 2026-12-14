@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
 import { apiRequest } from '../api.js';
 import { NAIRA } from './common.jsx';
 import { TrackingMap } from './TrackingMap.jsx';
@@ -141,7 +142,26 @@ export function Ticket({ orderId }) {
                 <div className="bd">
                   <div className="code">{order.order_number}</div>
                   <div className="mute" style={{ fontSize: '14px' }}>Order number</div>
-                  <p className="note">QR tickets are not available yet.</p>
+                  {order.delivery_ticket ? (
+                    <div className="card" style={{ textAlign: 'center', marginTop: '16px' }}>
+                      <p><b>Delivery handoff ticket</b></p>
+                      <QRCodeSVG
+                        value={order.delivery_ticket.token}
+                        size={192}
+                        level="M"
+                        title="Private delivery handoff QR code"
+                      />
+                      <p className="note">
+                        Show this to your assigned rider at drop-off. It expires
+                        {' '}{new Date(order.delivery_ticket.expires_at).toLocaleTimeString()}.
+                        Keep it private; the rider must also verify your six-digit delivery code.
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="note">
+                      A handoff QR appears for a paid delivery after a rider accepts it.
+                    </p>
+                  )}
                   <div className="perf" style={{ marginTop: '18px' }} />
                   <dl>
                     <div><dt>Shop</dt><dd>{order.shop_name}</dd></div>

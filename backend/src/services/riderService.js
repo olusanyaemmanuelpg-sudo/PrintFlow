@@ -2,6 +2,7 @@ const crypto = require('node:crypto');
 const { pool } = require('../database/pool');
 const riderModel = require('../models/riderModel');
 const { encryptDeliveryCode } = require('./deliveryCodeEncryption');
+const { verifyDeliveryTicketToken } = require('./deliveryTicket');
 
 async function setAvailability(riderId, online) {
   const client = await pool.connect();
@@ -197,6 +198,14 @@ async function completeDelivery(jobId, riderId, code) {
       await client.query('ROLLBACK');
       return { kind: 'inactive' };
     }
+    if (job.payment_status !== 'paid') {
+      await client.query('ROLLBACK');
+      return { kind: 'payment_required' };
+    }
+    if (!job.ticket_validated_at) {
+      await client.query('ROLLBACK');
+      return { kind: 'ticket_required' };
+    }
     if (
       !job.delivery_code_hash ||
       !job.delivery_code_expires_at ||
@@ -232,6 +241,46 @@ async function completeDelivery(jobId, riderId, code) {
     await riderModel.completeJob(client, jobId);
     await client.query('COMMIT');
     return { kind: 'completed' };
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function validateDeliveryTicket(jobId, riderId, token) {
+  const ticket = verifyDeliveryTicketToken(token, jobId);
+  if (!ticket) return { kind: 'invalid_ticket' };
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const job = await riderModel.findDeliveryTicketForUpdate(
+      client,
+      jobId,
+      riderId,
+    );
+    if (!job || !['claimed', 'picked_up', 'delivering'].includes(job.status)) {
+      await client.query('ROLLBACK');
+      return { kind: 'inactive' };
+    }
+    if (job.payment_status !== 'paid') {
+      await client.query('ROLLBACK');
+      return { kind: 'payment_required' };
+    }
+    if (job.order_id !== ticket.orderId) {
+      await client.query('ROLLBACK');
+      return { kind: 'invalid_ticket' };
+    }
+    if (job.ticket_validated_at) {
+      await client.query('COMMIT');
+      return { kind: 'validated' };
+    }
+
+    await riderModel.markDeliveryTicketValidated(client, jobId);
+    await client.query('COMMIT');
+    return { kind: 'validated' };
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
@@ -292,4 +341,5 @@ module.exports = {
   recordPayout,
   setAvailability,
   updateLocationConsent,
+  validateDeliveryTicket,
 };

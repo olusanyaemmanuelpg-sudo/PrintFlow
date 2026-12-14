@@ -105,6 +105,7 @@ async function createOrder(req, res, next) {
 }
 
 async function getOrder(req, res, next) {
+  res.set('Cache-Control', 'no-store');
   try {
     const order = await orderService.getOrderForUser(
       req.params.orderId,

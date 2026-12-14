@@ -3,11 +3,15 @@ const { pool } = require('../database/pool');
 async function listOffers(riderId) {
   const result = await pool.query(
     `SELECT j.id, j.order_id, j.status, j.pickup_address,
-            j.rider_payout_kobo, j.created_at
+            j.rider_payout_kobo, j.destination, j.created_at
      FROM delivery_jobs j
+     JOIN orders o ON o.id = j.order_id
      JOIN rider_profiles rp ON rp.rider_user_id = $1
        AND rp.availability_status = 'online'
-     WHERE j.status = 'offered' AND j.rider_user_id IS NULL
+     WHERE j.status = 'offered'
+       AND j.rider_user_id IS NULL
+       AND o.payment_status = 'paid'
+       AND o.fulfillment_mode = 'delivery'
      ORDER BY j.created_at
      LIMIT 100`,
     [riderId],
@@ -17,12 +21,35 @@ async function listOffers(riderId) {
 
 async function getActiveJob(jobId, riderId) {
   const result = await pool.query(
-    `SELECT id, order_id, status, pickup_address, destination,
-            rider_payout_kobo, claimed_at, picked_up_at
-     FROM delivery_jobs
-     WHERE id = $1 AND rider_user_id = $2
-       AND status IN ('claimed', 'picked_up', 'delivering')`,
+    `SELECT j.id, j.order_id, j.status, j.pickup_address, j.destination,
+            j.rider_payout_kobo, j.claimed_at, j.picked_up_at,
+            j.ticket_validated_at,
+            j.location_sharing_consent_at IS NOT NULL AS sharing
+     FROM delivery_jobs j
+     JOIN orders o ON o.id = j.order_id
+     WHERE j.id = $1 AND j.rider_user_id = $2
+       AND j.status IN ('claimed', 'picked_up', 'delivering')
+       AND o.payment_status = 'paid'
+       AND o.fulfillment_mode = 'delivery'`,
     [jobId, riderId],
+  );
+  return result.rows[0] || null;
+}
+
+async function getActiveJobForRider(riderId) {
+  const result = await pool.query(
+    `SELECT j.id, j.order_id, j.status, j.pickup_address, j.destination,
+            j.rider_payout_kobo, j.claimed_at, j.picked_up_at,
+            j.ticket_validated_at,
+            j.location_sharing_consent_at IS NOT NULL AS sharing
+     FROM delivery_jobs j
+     JOIN orders o ON o.id = j.order_id
+     WHERE j.rider_user_id = $1
+       AND j.status IN ('claimed', 'picked_up', 'delivering')
+       AND o.payment_status = 'paid'
+       AND o.fulfillment_mode = 'delivery'
+     LIMIT 1`,
+    [riderId],
   );
   return result.rows[0] || null;
 }
@@ -100,8 +127,15 @@ async function claimAvailableJob(
          delivery_code_ciphertext = $5,
          delivery_code_expires_at = now() + interval '24 hours',
          location_sharing_consent_at = now(),
+         ticket_validated_at = NULL,
          failed_attempt_count = 0, version = version + 1
      WHERE id = $1 AND status = 'offered' AND rider_user_id IS NULL
+       AND EXISTS (
+         SELECT 1 FROM orders o
+         WHERE o.id = delivery_jobs.order_id
+           AND o.payment_status = 'paid'
+           AND o.fulfillment_mode = 'delivery'
+       )
      RETURNING id, status, claimed_at`,
     [jobId, riderId, key, codeHash, codeCiphertext],
   );
@@ -192,12 +226,40 @@ async function setLocationConsent(client, jobId, riderId, sharing) {
 
 async function findActiveJobForUpdate(client, jobId, riderId) {
   const result = await client.query(
-    `SELECT delivery_code_hash, delivery_code_expires_at,
-            failed_attempt_count, status, rider_payout_kobo
-     FROM delivery_jobs
-     WHERE id = $1 AND rider_user_id = $2
-     FOR UPDATE`,
+    `SELECT j.delivery_code_hash, j.delivery_code_expires_at,
+            j.failed_attempt_count, j.status, j.rider_payout_kobo,
+            j.ticket_validated_at, o.payment_status
+     FROM delivery_jobs j
+     JOIN orders o ON o.id = j.order_id
+     WHERE j.id = $1 AND j.rider_user_id = $2
+     FOR UPDATE OF j, o`,
     [jobId, riderId],
+  );
+  return result.rows[0] || null;
+}
+
+async function findDeliveryTicketForUpdate(client, jobId, riderId) {
+  const result = await client.query(
+    `SELECT j.status, j.ticket_validated_at, o.payment_status,
+            o.id AS order_id
+     FROM delivery_jobs j
+     JOIN orders o ON o.id = j.order_id
+     WHERE j.id = $1 AND j.rider_user_id = $2
+     FOR UPDATE OF j, o`,
+    [jobId, riderId],
+  );
+  return result.rows[0] || null;
+}
+
+async function markDeliveryTicketValidated(client, jobId) {
+  const result = await client.query(
+    `UPDATE delivery_jobs
+     SET ticket_validated_at = now(), version = version + 1
+     WHERE id = $1
+       AND ticket_validated_at IS NULL
+       AND status IN ('claimed', 'picked_up', 'delivering')
+     RETURNING ticket_validated_at`,
+    [jobId],
   );
   return result.rows[0] || null;
 }
@@ -217,6 +279,7 @@ async function completeJob(client, jobId) {
      SET status = 'completed', completed_at = now(),
          delivery_code_hash = NULL, delivery_code_ciphertext = NULL,
          delivery_code_expires_at = NULL,
+         ticket_validated_at = NULL,
          location_sharing_consent_at = NULL,
          version = version + 1
      WHERE id = $1`,
@@ -339,12 +402,14 @@ module.exports = {
   ensureLedgerAccount,
   ensureRiderProfile,
   findActiveJobForUpdate,
+  findDeliveryTicketForUpdate,
   findClaimByIdempotencyKey,
   findLedgerAccountForUpdate,
   findLocationJobForUpdate,
   findRiderProfileForUpdate,
   getAvailability,
   getActiveJob,
+  getActiveJobForRider,
   getEarnings,
   hasActiveDelivery,
   incrementCodeFailures,
@@ -352,6 +417,7 @@ module.exports = {
   isJobAssigned,
   isRider,
   listOffers,
+  markDeliveryTicketValidated,
   markJobPickedUp,
   setAvailability,
   setLocationConsent,

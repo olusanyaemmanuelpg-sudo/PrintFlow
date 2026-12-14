@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import QrScanner from 'qr-scanner';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiRequest } from '../api.js';
 import { NAIRA } from './common.jsx';
-import { LiveMap } from './components.jsx';
 
 const destinationLabel = (destination) => {
   if (typeof destination === 'string') return destination;
@@ -23,8 +23,76 @@ const asOffer = (offer) => ({
   fee: Number(offer.rider_payout_kobo) / 100,
 });
 
+function DeliveryTicketScanner({ onScan }) {
+  const videoRef = useRef(null);
+  const scannerRef = useRef(null);
+  const scannedRef = useRef(false);
+  const [scanAttempted, setScanAttempted] = useState(false);
+  const [cameraError, setCameraError] = useState('');
+
+  useEffect(() => {
+    if (!videoRef.current) return undefined;
+    let active = true;
+    const scanner = new QrScanner(
+      videoRef.current,
+      (result) => {
+        if (scannedRef.current) return;
+        scannedRef.current = true;
+        setScanAttempted(true);
+        scanner.stop();
+        onScan(result.data);
+      },
+      {
+        returnDetailedScanResult: true,
+        highlightScanRegion: true,
+        highlightCodeOutline: true,
+      },
+    );
+    scannerRef.current = scanner;
+    scanner.start().catch(() => {
+      if (active) {
+        setCameraError('Camera access is unavailable. Allow camera access and retry.');
+      }
+    });
+    return () => {
+      active = false;
+      scanner.stop();
+      scanner.destroy();
+      scannerRef.current = null;
+    };
+  }, [onScan]);
+
+  const retry = () => {
+    setCameraError('');
+    scannedRef.current = false;
+    setScanAttempted(false);
+    scannerRef.current?.start().catch(() => {
+      setCameraError('Camera access is unavailable. Allow camera access and retry.');
+    });
+  };
+
+  return (
+    <div className="card">
+      <p><b>Scan the student’s delivery ticket</b></p>
+      <video
+        ref={videoRef}
+        muted
+        playsInline
+        style={{ width: '100%', maxWidth: '360px', borderRadius: '12px' }}
+      />
+      {cameraError && <p className="er" role="alert">{cameraError}</p>}
+      {scanAttempted && (
+        <button type="button" className="btn ghost" onClick={retry}>
+          Scan again
+        </button>
+      )}
+      <p className="note">The signed QR is short-lived and only validates this assigned, paid delivery.</p>
+    </div>
+  );
+}
+
 export function Rider({ userName }) {
-  const [online, setOnline] = useState(true);
+  const [online, setOnline] = useState(false);
   const [job, setJob] = useState(null);
   const [offers, setOffers] = useState([]);
   const [earned, setEarned] = useState(0);
@@ -34,17 +102,32 @@ export function Rider({ userName }) {
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [consentOffer, setConsentOffer] = useState(null);
   const activeJobId = job?.id;
   const jobStatus = job?.status;
 
   const loadRiderData = useCallback(async () => {
-    const [offerResult, earningsResult] = await Promise.all([
+    const [offerResult, earningsResult, availabilityResult, activeJobResult] = await Promise.all([
       apiRequest('/rider/offers'),
       apiRequest('/riders/me/earnings'),
+      apiRequest('/riders/me/availability'),
+      apiRequest('/riders/me/active-job'),
     ]);
     setOffers(offerResult.offers.map(asOffer));
     setEarned(Number(earningsResult.earnings.earnings_kobo) / 100);
     setDeliveries(Number(earningsResult.earnings.completed_jobs));
+    setOnline(availabilityResult.availability === 'online');
+    const activeJob = activeJobResult.delivery_job;
+    setJob(
+      activeJob
+        ? {
+            ...asOffer(activeJob),
+            status: activeJob.status,
+            sharing: activeJob.sharing,
+            ticketValidated: Boolean(activeJob.ticket_validated_at),
+          }
+        : null,
+    );
   }, []);
 
   useEffect(() => {
@@ -71,7 +154,7 @@ export function Rider({ userName }) {
   }, [loadRiderData]);
 
   useEffect(() => {
-    if (!activeJobId || jobStatus === 'claimed') return undefined;
+    if (!activeJobId || jobStatus === 'claimed' || !job?.sharing) return undefined;
     if (!navigator.geolocation) return undefined;
 
     const watchId = navigator.geolocation.watchPosition(
@@ -100,11 +183,17 @@ export function Rider({ userName }) {
       { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 },
     );
     return () => navigator.geolocation.clearWatch(watchId);
-  }, [activeJobId, jobStatus]);
+  }, [activeJobId, job?.sharing, jobStatus]);
 
-  const accept = async (offer) => {
+  const accept = (offer) => {
     setError('');
     setMessage('');
+    setConsentOffer(offer);
+  };
+
+  const confirmAccept = async () => {
+    if (!consentOffer) return;
+    const offer = consentOffer;
     setBusy(true);
     try {
       const result = await apiRequest(
@@ -112,14 +201,18 @@ export function Rider({ userName }) {
         {
           method: 'POST',
           headers: { 'Idempotency-Key': crypto.randomUUID() },
+          body: JSON.stringify({ share_location: true }),
         },
       );
       setJob({
         ...offer,
         id: result.delivery_job.id,
         status: result.delivery_job.status,
+        sharing: true,
+        ticketValidated: false,
       });
       setOffers((current) => current.filter((item) => item.id !== offer.id));
+      setConsentOffer(null);
     } catch (requestError) {
       setError(
         requestError instanceof Error
@@ -151,6 +244,76 @@ export function Rider({ userName }) {
       setBusy(false);
     }
   };
+
+  const setAvailability = async () => {
+    setError('');
+    setBusy(true);
+    try {
+      const result = await apiRequest('/riders/me/availability', {
+        method: 'PATCH',
+        body: JSON.stringify({ online: !online }),
+      });
+      setOnline(result.availability === 'online');
+      await loadRiderData();
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : 'Could not update your availability.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const setLocationConsent = async () => {
+    if (!job) return;
+    setError('');
+    setBusy(true);
+    try {
+      const result = await apiRequest(
+        `/delivery-jobs/${encodeURIComponent(job.id)}/location-consent`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ share_location: !job.sharing }),
+        },
+      );
+      setJob((current) => ({ ...current, sharing: result.sharing }));
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : 'Could not update location consent.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const scanDeliveryTicket = useCallback(async (token) => {
+    if (!activeJobId) return;
+    setError('');
+    setBusy(true);
+    try {
+      await apiRequest(
+        `/delivery-jobs/${encodeURIComponent(activeJobId)}/validate-ticket`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ ticket_token: token }),
+        },
+      );
+      setJob((current) => ({ ...current, ticketValidated: true }));
+      setMessage('Delivery ticket validated. Confirm the student’s six-digit code as well.');
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : 'Could not validate this delivery ticket.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }, [activeJobId]);
 
   const confirm = async () => {
     if (!job) return;
@@ -193,7 +356,8 @@ export function Rider({ userName }) {
                 className="sw"
                 role="switch"
                 aria-checked={online}
-                onClick={() => setOnline((value) => !value)}
+                onClick={setAvailability}
+                disabled={busy || Boolean(job && online)}
               >
                 <span />
                 <em style={{ fontStyle: 'normal' }}>
@@ -211,12 +375,7 @@ export function Rider({ userName }) {
                 <b>{deliveries}</b>
               </div>
             </div>
-            {(error ||
-              (job &&
-              job.status !== 'claimed' &&
-              !navigator.geolocation
-                ? 'Location sharing is not available in this browser.'
-                : '')) && (
+            {(error || (job?.sharing && !navigator.geolocation)) && (
               <p className="er" role="alert">
                 {error ||
                   'Location sharing is not available in this browser.'}
@@ -244,22 +403,42 @@ export function Rider({ userName }) {
                     </div>
                   </li>
                 </ol>
+                {message && <p className="ok" role="status">{message}</p>}
                 {job.status !== 'claimed' ? (
                   <>
                     <div className="chip">
                       <i />
-                      Sharing live location with the student
+                      {job.sharing
+                        ? 'Sharing live location with the student'
+                        : 'Live location sharing is paused'}
                     </div>
-                    <LiveMap label="Drop-off" />
+                    {job.sharing && (
+                      <p className="note">
+                        Location sharing is active. A map preview is not configured.
+                      </p>
+                    )}
                     <p className="note">
-                      Location updates are shared with the backend while this
-                      delivery is active; the map preview is illustrative.
+                      Only fresh location points are visible to the student.
+                      You can pause sharing at any time.
                     </p>
+                    <button
+                      type="button"
+                      className="btn ghost"
+                      onClick={setLocationConsent}
+                      disabled={busy}
+                    >
+                      {job.sharing ? 'Pause location sharing' : 'Resume location sharing'}
+                    </button>
+                    {!job.ticketValidated ? (
+                      <DeliveryTicketScanner onScan={scanDeliveryTicket} />
+                    ) : (
+                      <p className="ok" role="status">Delivery ticket validated.</p>
+                    )}
                     <p
                       className="mute"
                       style={{ fontSize: '14px', marginTop: '12px' }}
                     >
-                      Ask the student for their six-digit delivery code.
+                      After scanning the ticket, ask the student for their six-digit delivery code.
                     </p>
                     <input
                       className="cin"
@@ -273,7 +452,11 @@ export function Rider({ userName }) {
                       }
                       aria-label="Six-digit delivery code"
                     />
-                    <button className="btn w" onClick={confirm} disabled={busy}>
+                    <button
+                      className="btn w"
+                      onClick={confirm}
+                      disabled={busy || !job.ticketValidated || code.length !== 6}
+                    >
                       {busy ? 'Confirming…' : 'Confirm delivery'}
                     </button>
                   </>
@@ -341,6 +524,39 @@ export function Rider({ userName }) {
           </div>
         </div>
       </div>
+      {consentOffer && (
+        <div
+          className="sheet on"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Delivery location consent"
+        >
+          <div className="card fm">
+            <h3>Location sharing consent</h3>
+            <p className="note">
+              Accepting shares your live location with the student during this delivery. The backend keeps only the latest point, makes it available only to the order owner, and deletes it when you stop sharing or the delivery completes.
+            </p>
+            <div className="row">
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={() => setConsentOffer(null)}
+                disabled={busy}
+              >
+                Not now
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={confirmAccept}
+                disabled={busy}
+              >
+                {busy ? 'Accepting…' : 'I consent and accept'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const { pool } = require('../database/pool');
 const orderModel = require('../models/orderModel');
+const { createDeliveryTicketToken } = require('./deliveryTicket');
 const {
   decryptDeliveryCode,
   encryptDeliveryCode,
@@ -41,7 +42,13 @@ async function getOrderForUser(orderId, userId) {
 
     const job = await orderModel.findDeliveryJobForOrder(client, order.id);
     let deliveryCode = null;
-    if (job && ACTIVE_DELIVERY_STATUSES.has(job.status)) {
+    let deliveryTicket = null;
+    const activePaidDelivery =
+      job &&
+      ACTIVE_DELIVERY_STATUSES.has(job.status) &&
+      order.payment_status === 'paid' &&
+      order.fulfillment_mode === 'delivery';
+    if (activePaidDelivery) {
       if (job.failed_attempt_count < 5) {
         const codeExpired =
           !job.delivery_code_expires_at ||
@@ -64,6 +71,14 @@ async function getOrderForUser(orderId, userId) {
           deliveryCode = decryptDeliveryCode(job.delivery_code_ciphertext);
         }
       }
+        if (deliveryCode) {
+          const ticket = createDeliveryTicketToken(order.id, job.id);
+          deliveryTicket = {
+            token: ticket.token,
+            expires_at: ticket.expiresAt,
+            validated: Boolean(job.ticket_validated_at),
+          };
+        }
     }
 
     await client.query('COMMIT');
@@ -71,6 +86,7 @@ async function getOrderForUser(orderId, userId) {
       ...order,
       delivery_status: job?.status || null,
       delivery_code: deliveryCode,
+      delivery_ticket: deliveryTicket,
     };
   } catch (error) {
     await client.query('ROLLBACK');

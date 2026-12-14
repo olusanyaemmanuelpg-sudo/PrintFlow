@@ -241,6 +241,17 @@ test(
         ids.orders[0],
         ids.student,
       );
+      assert.ok(order.delivery_ticket?.token);
+      assert.equal(
+        (
+          await riderService.validateDeliveryTicket(
+            ids.jobs[0],
+            winnerId,
+            order.delivery_ticket.token,
+          )
+        ).kind,
+        'validated',
+      );
       assert.equal(
         (
           await riderService.completeDelivery(

@@ -3,6 +3,7 @@ const {
   claimDeliveryJob,
   completeDelivery,
   getActiveRiderJob,
+  getMyActiveRiderJob,
   getRiderAvailability,
   getRiderEarnings,
   listRiderOffers,
@@ -11,13 +12,14 @@ const {
   recordRiderPayout,
   setRiderAvailability,
   updateLocationConsent,
+  validateDeliveryTicket,
 } = require('../controllers/riderController');
 const { authenticate } = require('../middleware/authenticate');
 const {
   requireAssignedJob,
   requireRider,
-  requireStaff,
 } = require('../middleware/riderAuthorization');
+const { requireStaffPermission } = require('../middleware/staffAuthorization');
 
 const router = Router();
 
@@ -26,6 +28,12 @@ router.get(
   authenticate,
   requireRider,
   getRiderAvailability,
+);
+router.get(
+  '/riders/me/active-job',
+  authenticate,
+  requireRider,
+  getMyActiveRiderJob,
 );
 router.patch(
   '/riders/me/availability',
@@ -81,12 +89,19 @@ router.post(
   requireAssignedJob,
   completeDelivery,
 );
+router.post(
+  '/delivery-jobs/:jobId/validate-ticket',
+  authenticate,
+  requireRider,
+  requireAssignedJob,
+  validateDeliveryTicket,
+);
 
 router.get('/riders/me/earnings', authenticate, requireRider, getRiderEarnings);
 router.post(
   '/riders/:riderId/payouts',
   authenticate,
-  requireStaff,
+  requireStaffPermission('staff_manage'),
   recordRiderPayout,
 );
 
