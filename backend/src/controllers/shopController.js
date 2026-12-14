@@ -149,6 +149,14 @@ async function transitionShopOrder(req, res, next) {
         },
       });
     }
+    if (result.kind === 'payment_review_required') {
+      return res.status(409).json({
+        error: {
+          code: 'PAYMENT_REVIEW_REQUIRED',
+          message: 'A paid order cannot be cancelled until a refund process is available.',
+        },
+      });
+    }
     return res.json({ order: result.order });
   } catch (error) {
     return next(error);

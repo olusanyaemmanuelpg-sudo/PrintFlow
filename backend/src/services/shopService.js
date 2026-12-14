@@ -57,6 +57,10 @@ async function transitionOrder({ orderId, userId, nextStatus, reason }) {
       await client.query('ROLLBACK');
       return { kind: 'invalid_transition', currentStatus: order.status };
     }
+    if (nextStatus === 'cancelled' && order.payment_status === 'paid') {
+      await client.query('ROLLBACK');
+      return { kind: 'payment_review_required' };
+    }
     if (
       ['accepted', 'printing'].includes(nextStatus) &&
       order.payment_status !== 'paid'

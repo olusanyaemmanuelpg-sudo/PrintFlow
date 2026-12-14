@@ -1,6 +1,6 @@
 const express = require('express');
 const cors = require('cors');
-const rateLimit = require('express-rate-limit');
+const { rateLimit } = require('express-rate-limit');
 const crypto = require('node:crypto');
 const { pool } = require('./database/pool');
 const { config, getClientOrigin } = require('./config');
@@ -11,10 +11,12 @@ const shopRoutes = require('./routes/shopRoutes');
 const riderRoutes = require('./routes/riderRoutes');
 const uploadRoutes = require('./routes/uploadRoutes');
 const orderRoutes = require('./routes/orderRoutes');
+const paymentRoutes = require('./routes/paymentRoutes');
 const applicationRoutes = require('./routes/applicationRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 
 const app = express();
+app.set('trust proxy', config.trustedProxyHops);
 
 app.use((req, res, next) => {
   const requestId = crypto.randomUUID();
@@ -109,6 +111,7 @@ app.use('/api/v1', shopRoutes);
 app.use('/api/v1', riderRoutes);
 app.use('/api/v1', uploadRoutes);
 app.use('/api/v1', orderRoutes);
+app.use('/api/v1', paymentRoutes);
 app.use('/api/v1', applicationRoutes);
 app.use('/api/v1', adminRoutes);
 

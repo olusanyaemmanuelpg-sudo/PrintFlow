@@ -25,6 +25,7 @@ const PAYMENT_STATUSES = new Set([
   'paid',
   'failed',
   'refunded',
+  'review_required',
 ]);
 const REPORT_STATUSES = new Set(['open', 'in_progress', 'resolved']);
 

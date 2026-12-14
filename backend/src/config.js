@@ -23,6 +23,15 @@ const config = Object.freeze({
       process.env.MESSAGE_CENTRAL_BASE_URL ||
       'https://cpaas.messagecentral.com',
   }),
+  novac: Object.freeze({
+    testPublicKey: process.env.NOVAC_TEST_PUBLIC_KEY,
+    testSecretKey: process.env.NOVAC_TEST_SECRET_KEY,
+    webhookAllowedIps: (process.env.NOVAC_WEBHOOK_ALLOWED_IPS || '18.233.137.110')
+      .split(',')
+      .map((ip) => ip.trim())
+      .filter(Boolean),
+  }),
+  trustedProxyHops: Number(process.env.TRUST_PROXY_HOPS || 0),
   clamav: Object.freeze({
     host: process.env.CLAMAV_HOST,
     port: Number(process.env.CLAMAV_PORT || 3310),
@@ -57,6 +66,28 @@ function getStaffMfaEncryptionKey() {
     );
   }
   return key;
+}
+
+function getNovacTestKeys() {
+  const { testPublicKey, testSecretKey } = config.novac;
+  if (!testPublicKey || !testSecretKey) {
+    const error = new Error(
+      'Novac test API keys are not configured on the backend.',
+    );
+    error.code = 'NOVAC_CONFIGURATION_MISSING';
+    throw error;
+  }
+  if (
+    !testPublicKey.startsWith('nc_testpk_') ||
+    !testSecretKey.startsWith('nc_test')
+  ) {
+    const error = new Error(
+      'Only Novac test API keys are accepted by this sandbox integration.',
+    );
+    error.code = 'NOVAC_TEST_KEYS_REQUIRED';
+    throw error;
+  }
+  return { publicKey: testPublicKey, secretKey: testSecretKey };
 }
 
 function getClientOrigin() {
@@ -103,6 +134,12 @@ function assertConfig() {
   ) {
     throw new Error('CLAMAV_PORT must be an integer between 1 and 65535');
   }
+  if (
+    !Number.isInteger(config.trustedProxyHops) ||
+    config.trustedProxyHops < 0
+  ) {
+    throw new Error('TRUST_PROXY_HOPS must be a non-negative integer');
+  }
   if (config.nodeEnv === 'production' && !config.messageCentral.authToken) {
     throw new Error(
       'Production OTP delivery requires MESSAGE_CENTRAL_AUTH_TOKEN',
@@ -117,6 +154,7 @@ module.exports = {
   assertConfig,
   config,
   getDeliveryCodeEncryptionKey,
+  getNovacTestKeys,
   getStaffMfaEncryptionKey,
   getClientOrigin,
   getJwtAccessSecret,
