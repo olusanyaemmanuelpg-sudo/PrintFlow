@@ -11,6 +11,8 @@ const applicationService = require('../../src/services/applicationService');
 const orderService = require('../../src/services/orderService');
 const quoteService = require('../../src/services/quoteService');
 const userModel = require('../../src/models/userModel');
+const adminModel = require('../../src/models/adminModel');
+const staffModel = require('../../src/models/staffModel');
 const app = require('../../src/app');
 
 const studentId = '00000000-0000-4000-8000-000000000031';
@@ -19,19 +21,32 @@ const sessionId = '00000000-0000-4000-8000-000000000033';
 const uploadId = '00000000-0000-4000-8000-000000000034';
 const quoteId = '00000000-0000-4000-8000-000000000035';
 const applicationId = '00000000-0000-4000-8000-000000000036';
+const reviewerId = '00000000-0000-4000-8000-000000000041';
+const supportId = '00000000-0000-4000-8000-000000000042';
 
 function tokenFor(userId) {
   const claims = userId === staffId ? { amr: ['pwd', 'totp'] } : {};
-  return jwt.sign({ sid: sessionId, ...claims }, process.env.JWT_ACCESS_SECRET, {
-    subject: userId,
-    expiresIn: 60,
-  });
+  const staffClaims =
+    userId === reviewerId || userId === supportId
+      ? { amr: ['pwd', 'totp'] }
+      : claims;
+  return jwt.sign(
+    { sid: sessionId, ...staffClaims },
+    process.env.JWT_ACCESS_SECRET,
+    {
+      subject: userId,
+      expiresIn: 60,
+    },
+  );
 }
 
 test('exposes authenticated application, quote, order, and support workflows', async (context) => {
   context.mock.method(userModel, 'findAuthenticatedUser', async (_sid, id) => ({
     id,
-    roles: id === staffId ? ['staff'] : ['student'],
+    roles:
+      [staffId, reviewerId, supportId].includes(id)
+        ? ['staff']
+        : ['student'],
     full_name: 'Test Student',
     email: 'student@example.edu',
     phone: '+2348012345678',
@@ -48,6 +63,35 @@ test('exposes authenticated application, quote, order, and support workflows', a
       },
     ],
     total: filters.role === 'student' ? 1 : 2,
+  }));
+  context.mock.method(staffModel, 'findMembership', async (id) => {
+    const roles = {
+      [staffId]: 'administrator',
+      [reviewerId]: 'reviewer',
+      [supportId]: 'support',
+    };
+    return roles[id] ? { staff_role: roles[id] } : null;
+  });
+  context.mock.method(adminModel, 'listOrdersForStaff', async () => ({
+    orders: [],
+    total: 0,
+  }));
+  context.mock.method(adminModel, 'findOrderHistoryForStaff', async () => ({
+    id: '00000000-0000-4000-8000-000000000043',
+    events: [],
+  }));
+  context.mock.method(adminModel, 'getAnalytics', async () => ({
+    summary: { order_count: 0 },
+    daily: [],
+    shops: [],
+  }));
+  context.mock.method(adminModel, 'listSupportReports', async () => ({
+    reports: [],
+    total: 0,
+  }));
+  context.mock.method(adminModel, 'updateSupportReport', async () => ({
+    id: '00000000-0000-4000-8000-000000000044',
+    status: 'resolved',
   }));
   context.mock.method(applicationModel, 'listForUser', async () => []);
   context.mock.method(applicationModel, 'listForStaff', async () => []);
@@ -126,6 +170,25 @@ test('exposes authenticated application, quote, order, and support workflows', a
     limit: 10,
     offset: 0,
   });
+
+  response = await request('/admin/staff/me', { userId: staffId });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).staff.role, 'administrator');
+  response = await request('/admin/orders', { userId: staffId });
+  assert.equal(response.status, 200);
+  response = await request('/admin/analytics', { userId: staffId });
+  assert.equal(response.status, 200);
+  response = await request('/admin/support/reports', { userId: staffId });
+  assert.equal(response.status, 200);
+
+  response = await request('/admin/users', { userId: reviewerId });
+  assert.equal(response.status, 403);
+  response = await request('/admin/applications', { userId: reviewerId });
+  assert.equal(response.status, 200);
+  response = await request('/admin/analytics', { userId: supportId });
+  assert.equal(response.status, 403);
+  response = await request('/admin/support/reports', { userId: supportId });
+  assert.equal(response.status, 200);
   response = await request('/admin/users?role=unknown', { userId: staffId });
   assert.equal(response.status, 400);
   response = await request(`/admin/applications/${applicationId}/decision`, {

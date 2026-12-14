@@ -4,6 +4,32 @@ import { apiRequest, setAccessToken } from '../api.js';
 export function StaffLogin({ onSignedIn }) {
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [acceptingInvitation, setAcceptingInvitation] = useState(false);
+  const [enrollmentUri, setEnrollmentUri] = useState('');
+  const invitationToken = new URLSearchParams(
+    (location.hash.split('?')[1] || ''),
+  ).get('invite');
+
+  const acceptInvitation = async () => {
+    setError('');
+    setAcceptingInvitation(true);
+    try {
+      const result = await apiRequest('/admin/staff-invitations/accept', {
+        method: 'POST',
+        body: JSON.stringify({ token: invitationToken }),
+      });
+      setEnrollmentUri(result.mfa_enrollment_uri);
+      location.hash = 'staff';
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : 'Could not accept this staff invitation.',
+      );
+    } finally {
+      setAcceptingInvitation(false);
+    }
+  };
 
   const submit = async (e) => {
     e.preventDefault();
@@ -49,10 +75,40 @@ export function StaffLogin({ onSignedIn }) {
         <div className="wrap">
           <div className="rapp">
             <h2>Staff sign in</h2>
+            {invitationToken && (
+              <div className="card">
+                <h3>Accept staff invitation</h3>
+                <p className="mute">
+                  Sign in to the PrintFlow account that received this invitation before accepting it. The invite is single-use.
+                </p>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={acceptingInvitation}
+                  onClick={acceptInvitation}
+                >
+                  {acceptingInvitation ? 'Accepting…' : 'Accept invitation and set up MFA'}
+                </button>
+              </div>
+            )}
+            {enrollmentUri && (
+              <div className="card" role="status">
+                <h3>Enroll your authenticator</h3>
+                <p className="note">
+                  Scan this URI in your authenticator app, then sign in below with your password and current six-digit code. Keep the enrollment URI private.
+                </p>
+                <textarea
+                  aria-label="Private authenticator enrollment URI"
+                  readOnly
+                  value={enrollmentUri}
+                  rows={3}
+                />
+              </div>
+            )}
             <p className="mute" style={{ margin: '6px 0 20px' }}>
               For PrintFlow staff only. Accounts are created by an
-              administrator, so there is no sign-up. Enter your password and
-              the current code from your authenticator app.
+              administrator. Enter your password and the current code from
+              your authenticator app.
             </p>
             <form className="fm" onSubmit={submit}>
               <label>

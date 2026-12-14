@@ -1,8 +1,10 @@
 const express = require('express');
 const cors = require('cors');
 const rateLimit = require('express-rate-limit');
+const crypto = require('node:crypto');
 const { pool } = require('./database/pool');
-const { getClientOrigin } = require('./config');
+const { config, getClientOrigin } = require('./config');
+const { checkScanner } = require('./services/malwareScanner');
 const authRoutes = require('./routes/authRoutes');
 const userRoutes = require('./routes/userRoutes');
 const shopRoutes = require('./routes/shopRoutes');
@@ -10,8 +12,29 @@ const riderRoutes = require('./routes/riderRoutes');
 const uploadRoutes = require('./routes/uploadRoutes');
 const orderRoutes = require('./routes/orderRoutes');
 const applicationRoutes = require('./routes/applicationRoutes');
+const adminRoutes = require('./routes/adminRoutes');
 
 const app = express();
+
+app.use((req, res, next) => {
+  const requestId = crypto.randomUUID();
+  const startedAt = Date.now();
+  req.requestId = requestId;
+  res.set('X-Request-Id', requestId);
+  res.on('finish', () => {
+    console.info(
+      JSON.stringify({
+        event: 'http_request',
+        request_id: requestId,
+        method: req.method,
+        route: req.route?.path || 'unmatched',
+        status_code: res.statusCode,
+        duration_ms: Date.now() - startedAt,
+      }),
+    );
+  });
+  return next();
+});
 
 app.use(
   cors({
@@ -34,13 +57,50 @@ app.get('/', (req, res) => {
   res.status(200).json({ message: 'Server is running' });
 });
 
-app.get('/health', async (req, res, next) => {
+app.get('/health', (req, res) => {
+  return res.status(200).json({ status: 'ok' });
+});
+
+app.get('/ready', async (req, res) => {
+  const dependencies = { database: 'unavailable', scanner: 'not_configured' };
   try {
     await pool.query('SELECT 1');
-    return res.status(200).json({ status: 'ok' });
+    dependencies.database = 'ready';
   } catch (error) {
-    return next(error);
+    console.error(
+      JSON.stringify({
+        event: 'readiness_dependency_failed',
+        request_id: req.requestId,
+        dependency: 'database',
+        error_code: error.code || error.name || 'UnknownError',
+      }),
+    );
   }
+
+  if (config.clamav.host) {
+    try {
+      await checkScanner();
+      dependencies.scanner = 'ready';
+    } catch (error) {
+      dependencies.scanner = 'unavailable';
+      console.error(
+        JSON.stringify({
+          event: 'readiness_dependency_failed',
+          request_id: req.requestId,
+          dependency: 'clamav',
+          error_code: error.code || error.name || 'UnknownError',
+        }),
+      );
+    }
+  }
+
+  const ready =
+    dependencies.database === 'ready' &&
+    (config.nodeEnv !== 'production' || dependencies.scanner === 'ready');
+  return res.status(ready ? 200 : 503).json({
+    status: ready ? 'ready' : 'not_ready',
+    dependencies,
+  });
 });
 
 app.use('/api/v1/auth', authRoutes);
@@ -50,6 +110,7 @@ app.use('/api/v1', riderRoutes);
 app.use('/api/v1', uploadRoutes);
 app.use('/api/v1', orderRoutes);
 app.use('/api/v1', applicationRoutes);
+app.use('/api/v1', adminRoutes);
 
 app.use((req, res) => {
   res.status(404).json({
@@ -61,9 +122,19 @@ app.use((req, res) => {
 });
 
 app.use((error, req, res, next) => {
-  console.error('Request failed:', error.code || error.name || 'UnknownError');
+  console.error(
+    JSON.stringify({
+      event: 'http_error',
+      request_id: req.requestId,
+      error_code: error.code || error.name || 'UnknownError',
+    }),
+  );
   res.status(500).json({
-    error: { code: 'INTERNAL_ERROR', message: 'An unexpected error occurred.' },
+    error: {
+      code: 'INTERNAL_ERROR',
+      message: 'An unexpected error occurred.',
+      request_id: req.requestId,
+    },
   });
 });
 

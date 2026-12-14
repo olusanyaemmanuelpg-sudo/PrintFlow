@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { NAIRA } from './common.jsx';
-import { DEMO_ORDERS, DEMO_USERS } from './demoAdminData.js';
 import { apiRequest } from '../api.js';
 
-const money = (value) => NAIRA(value);
+const koboMoney = (value) => NAIRA(Number(value || 0) / 100);
+const label = (value) =>
+  value
+    ? value.replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase())
+    : 'Unavailable';
 const dateLabel = (value, options = { month: 'short', day: 'numeric' }) =>
   new Intl.DateTimeFormat('en-NG', options).format(
     new Date(value.includes('T') ? value : `${value}T12:00:00`),
@@ -13,143 +16,68 @@ const roleLabels = {
   rider: 'Rider',
   shop_owner: 'Print shop',
   staff: 'Staff',
-};
-const orderStatus = {
-  completed: 'Completed',
-  processing: 'Processing',
-  cancelled: 'Cancelled',
+  administrator: 'Administrator',
+  reviewer: 'Application reviewer',
+  support: 'Support specialist',
 };
 
-function OrderCard({ order, userName }) {
-  return (
-    <article className="admin-order">
-      <div className="admin-order-top">
-        <div>
-          <strong>{order.id}</strong>
-          <span className={`admin-status ${order.status}`}>
-            {orderStatus[order.status]}
-          </span>
-        </div>
-        <strong>{money(order.total)}</strong>
-      </div>
-      <p>{order.item}</p>
-      <div className="admin-order-meta">
-        <span>
-          <b>Student</b> {userName}
-        </span>
-        <span>
-          <b>Shop</b> {order.shop}
-        </span>
-        <span>
-          <b>Rider</b> {order.rider || 'Not assigned'}
-        </span>
-        <span>
-          <b>Date</b> {dateLabel(order.date, { year: 'numeric', month: 'short', day: 'numeric' })}
-        </span>
-      </div>
-    </article>
-  );
-}
+function Overview() {
+  const [analytics, setAnalytics] = useState(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
 
-function RiderPreview() {
-  return (
-    <section className="card rider-preview" aria-labelledby="rider-preview-title">
-      <div className="admin-section-heading">
-        <div>
-          <p className="admin-eyebrow">TEAM PREVIEW</p>
-          <h3 id="rider-preview-title">Rider experience</h3>
-        </div>
-        <span className="admin-status completed">Approved rider</span>
-      </div>
-      <p className="mute">
-        Once approved, the rider entry appears in the main navigation. On a
-        phone, it sits alongside the other bottom-navigation buttons.
-      </p>
-      <div className="rider-preview-content">
-        <div className="rider-preview-profile">
-          <span className="av2">TA</span>
-          <div>
-            <strong>Tunde Adeyemi</strong>
-            <span className="mute">Campus rider · OAU</span>
-          </div>
-          <span className="rider-online"><i /> Online</span>
-        </div>
-        <div className="rider-preview-nav-wrap">
-          <span className="admin-eyebrow">HOW RIDER APPEARS IN NAVIGATION</span>
-          <div className="rider-preview-desktop-nav" aria-label="Example desktop navigation">
-            <span>Home</span>
-            <span>Order</span>
-            <span>Ticket</span>
-            <span className="active">🛵 Rider</span>
-            <span>Account</span>
-          </div>
-          <div className="rider-preview-nav" aria-label="Example mobile bottom navigation">
-            <span><i>🏠</i>Home</span>
-            <span><i>🖨️</i>Order</span>
-            <span><i>🎫</i>Ticket</span>
-            <span className="active"><i>🛵</i>Rider</span>
-            <span><i>👤</i>Account</span>
-          </div>
-        </div>
-        <div className="rider-preview-stats">
-          <div><span className="mute">Earned today</span><strong>{money(2100)}</strong></div>
-          <div><span className="mute">Deliveries</span><strong>6</strong></div>
-          <div><span className="mute">Next delivery</span><strong>Angola Hall</strong></div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-function Overview({ users, orders }) {
-  const completed = orders.filter((order) => order.status === 'completed');
-  const revenue = completed.reduce((sum, order) => sum + order.total, 0);
-  const latestDate = orders.reduce(
-    (latest, order) => (order.date > latest ? order.date : latest),
-    orders[0]?.date || '2026-12-09',
-  );
-  const latest = new Date(`${latestDate}T12:00:00`);
-  const days = Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(latest);
-    date.setDate(latest.getDate() - (6 - index));
-    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-    const dailyOrders = orders.filter((order) => order.date === key);
-    return {
-      key,
-      label: dateLabel(key, { weekday: 'short' }),
-      count: dailyOrders.length,
-      value: dailyOrders
-        .filter((order) => order.status === 'completed')
-        .reduce((sum, order) => sum + order.total, 0),
+  useEffect(() => {
+    let active = true;
+    apiRequest('/admin/analytics')
+      .then(({ analytics: result }) => {
+        if (active) setAnalytics(result);
+      })
+      .catch((requestError) => {
+        if (active) {
+          setError(
+            requestError instanceof Error
+              ? requestError.message
+              : 'Could not load analytics.',
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
     };
-  });
-  const maxCount = Math.max(1, ...days.map((day) => day.count));
-  const popularShops = [...new Set(orders.map((order) => order.shop))]
-    .map((shop) => ({
-      shop,
-      count: orders.filter((order) => order.shop === shop).length,
-    }))
-    .sort((a, b) => b.count - a.count);
+  }, []);
+
+  if (loading) return <div className="card empty">Loading live analytics…</div>;
+  if (error) return <p className="er" role="alert">{error}</p>;
+  if (!analytics) return <div className="card empty">Analytics are unavailable.</div>;
+
+  const { summary, daily, shops } = analytics;
+  const maxCount = Math.max(1, ...daily.map((day) => day.order_count));
+  const completionRate = summary.order_count
+    ? Math.round((summary.completed_orders / summary.order_count) * 100)
+    : 0;
 
   return (
     <>
       <div className="admin-metrics">
         <article className="card admin-metric">
-          <span className="mute">Users</span><strong>{users.length}</strong>
-          <small>Demo accounts</small>
+          <span className="mute">All orders</span><strong>{summary.order_count}</strong>
+          <small>{summary.unpaid_orders} unpaid</small>
         </article>
         <article className="card admin-metric">
-          <span className="mute">Orders</span><strong>{orders.length}</strong>
-          <small>{completed.length} completed</small>
+          <span className="mute">Active orders</span><strong>{summary.active_orders}</strong>
+          <small>Awaiting fulfillment</small>
         </article>
         <article className="card admin-metric">
-          <span className="mute">Completed order value</span><strong>{money(revenue)}</strong>
-          <small>Completed demo orders</small>
+          <span className="mute">Verified paid order value</span>
+          <strong>{koboMoney(summary.verified_paid_order_value_kobo)}</strong>
+          <small>{summary.paid_orders} paid orders</small>
         </article>
         <article className="card admin-metric">
-          <span className="mute">Completion rate</span>
-          <strong>{orders.length ? Math.round((completed.length / orders.length) * 100) : 0}%</strong>
-          <small>Of all demo orders</small>
+          <span className="mute">Completed orders</span><strong>{summary.completed_orders}</strong>
+          <small>{completionRate}% of all orders</small>
         </article>
       </div>
 
@@ -157,22 +85,29 @@ function Overview({ users, orders }) {
         <section className="card admin-analytics">
           <div className="admin-section-heading">
             <div><p className="admin-eyebrow">ACTIVITY</p><h3>Orders over 7 days</h3></div>
-            <span className="mute">Latest demo data</span>
+            <span className="mute">Live PostgreSQL data</span>
           </div>
-          <div className="admin-chart" role="img" aria-label="Daily order counts for the last seven demo days">
-            {days.map((day) => (
-              <div className="admin-chart-day" key={day.key}>
-                <span className="admin-chart-count">{day.count}</span>
+          <div className="admin-chart" role="img" aria-label="Daily order counts for the last seven days">
+            {daily.map((day) => (
+              <div className="admin-chart-day" key={String(day.day)}>
+                <span className="admin-chart-count">{day.order_count}</span>
                 <div className="admin-chart-track">
-                  <i style={{ height: `${Math.max(8, (day.count / maxCount) * 100)}%` }} />
+                  <i style={{ height: `${Math.max(8, (day.order_count / maxCount) * 100)}%` }} />
                 </div>
-                <span>{day.label}</span>
+                <span>{dateLabel(String(day.day), { weekday: 'short' })}</span>
               </div>
             ))}
           </div>
           <div className="admin-chart-legend">
-            <span>Completed value by day</span>
-            <strong>{money(revenue)}</strong>
+            <span>Verified paid order value</span>
+            <strong>
+              {koboMoney(
+                daily.reduce(
+                  (sum, day) => sum + Number(day.verified_paid_order_value_kobo),
+                  0,
+                ),
+              )}
+            </strong>
           </div>
         </section>
         <section className="card admin-analytics">
@@ -180,19 +115,19 @@ function Overview({ users, orders }) {
             <div><p className="admin-eyebrow">SHOPS</p><h3>Order volume</h3></div>
           </div>
           <div className="admin-shop-rank">
-            {popularShops.map(({ shop, count }) => (
-              <div key={shop}>
-                <span>{shop}</span>
-                <strong>{count} {count === 1 ? 'order' : 'orders'}</strong>
+            {shops.map((shop) => (
+              <div key={shop.shop_id}>
+                <span>{shop.shop_name}</span>
+                <strong>{shop.order_count} {shop.order_count === 1 ? 'order' : 'orders'}</strong>
               </div>
             ))}
+            {!shops.length && <p className="mute">No shop orders yet.</p>}
           </div>
-          <p className="admin-insight">
-            Analytics here are calculated from the sample orders shown in this demo.
-          </p>
         </section>
       </div>
-      <RiderPreview />
+      <p className="note">
+        Only provider-verified paid orders are included in paid-order value. This dashboard does not initiate or reconcile payments.
+      </p>
     </>
   );
 }
@@ -362,47 +297,465 @@ function UsersView() {
   );
 }
 
-function OrdersView({ orders, users }) {
+function OrdersView() {
+  const [orders, setOrders] = useState([]);
   const [status, setStatus] = useState('all');
+  const [paymentStatus, setPaymentStatus] = useState('all');
   const [search, setSearch] = useState('');
-  const userById = new Map(users.map((user) => [user.id, user]));
-  const visibleOrders = orders.filter((order) => {
-    const term = search.trim().toLowerCase();
-    const name = userById.get(order.userId)?.name || '';
-    const matchesSearch =
-      !term ||
-      [order.id, order.item, order.shop, order.rider, name].some((value) =>
-        value?.toLowerCase().includes(term),
-      );
-    return matchesSearch && (status === 'all' || order.status === status);
-  }).sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+  const [offset, setOffset] = useState(0);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const [selectedOrderId, setSelectedOrderId] = useState('');
+  const [orderHistory, setOrderHistory] = useState(null);
+  const [historyError, setHistoryError] = useState('');
+  const limit = 25;
+
+  useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      setLoading(true);
+      setError('');
+      const params = new URLSearchParams({
+        limit: String(limit),
+        offset: String(offset),
+      });
+      if (search.trim()) params.set('search', search.trim());
+      if (status !== 'all') params.set('status', status);
+      if (paymentStatus !== 'all') params.set('payment_status', paymentStatus);
+      try {
+        const result = await apiRequest(`/admin/orders?${params}`);
+        if (active) {
+          setOrders(result.orders);
+          setTotal(result.pagination.total);
+        }
+      } catch (requestError) {
+        if (active) {
+          setError(requestError instanceof Error ? requestError.message : 'Could not load orders.');
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [limit, offset, paymentStatus, refreshVersion, search, status]);
+
+  useEffect(() => {
+    if (!selectedOrderId) return undefined;
+    let active = true;
+    apiRequest(`/admin/orders/${encodeURIComponent(selectedOrderId)}`)
+      .then(({ order }) => {
+        if (active) setOrderHistory(order);
+      })
+      .catch((requestError) => {
+        if (active) {
+          setHistoryError(
+            requestError instanceof Error
+              ? requestError.message
+              : 'Could not load order history.',
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedOrderId]);
+
+  if (selectedOrderId) {
+    return (
+      <section className="admin-panel">
+        <button className="btn ghost admin-back" onClick={() => setSelectedOrderId('')}>
+          ← All orders
+        </button>
+        {historyError && <p className="er" role="alert">{historyError}</p>}
+        {!orderHistory && !historyError && <div className="card empty">Loading order history…</div>}
+        {orderHistory && (
+          <article className="card">
+            <p className="admin-eyebrow">ORDER HISTORY</p>
+            <h3>{orderHistory.order_number}</h3>
+            <p>
+              {orderHistory.user_name} · {orderHistory.user_email} · {orderHistory.shop_name}
+            </p>
+            <p className="note">
+              {label(orderHistory.status)} · {label(orderHistory.payment_status)} ·
+              {' '}{koboMoney(orderHistory.total_kobo)} ·
+              {' '}{dateLabel(orderHistory.created_at, { year: 'numeric', month: 'short', day: 'numeric' })}
+            </p>
+            <p>
+              {orderHistory.specs?.page_count} pages · {orderHistory.specs?.copies} copies ·
+              {' '}{orderHistory.specs?.paper_size} · {label(orderHistory.specs?.print_type)}
+            </p>
+            <h4>Status events</h4>
+            {orderHistory.events.length ? (
+              <ol className="tl">
+                {orderHistory.events.map((event) => (
+                  <li className="cur" key={event.id}>
+                    <span className="d" />
+                    <div>
+                      <b>{label(event.new_status)}</b>
+                      <small>{new Date(event.created_at).toLocaleString()}</small>
+                      {event.reason && <small>{event.reason}</small>}
+                      {event.actor_user_id && <small>Actor {event.actor_user_id}</small>}
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="mute">No status changes recorded.</p>
+            )}
+            <p className="note">
+              This view is read-only. Payment and fulfillment state must only change through authorized workflows.
+            </p>
+          </article>
+        )}
+      </section>
+    );
+  }
 
   return (
     <section className="admin-panel">
+      {error && <p className="er" role="alert">{error}</p>}
       <div className="admin-toolbar">
         <label className="admin-search">
           <span className="sr-only">Search orders</span>
-          <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search order, student, shop or rider" />
+          <input
+            value={search}
+            onChange={(event) => {
+              setOffset(0);
+              setSearch(event.target.value);
+            }}
+            placeholder="Search order, student, email or shop"
+          />
         </label>
         <label className="admin-filter">
           <span className="sr-only">Filter orders by status</span>
-          <select value={status} onChange={(event) => setStatus(event.target.value)}>
-            <option value="all">All orders</option>
-            <option value="completed">Completed</option>
-            <option value="processing">Processing</option>
-            <option value="cancelled">Cancelled</option>
+          <select value={status} onChange={(event) => { setOffset(0); setStatus(event.target.value); }}>
+            <option value="all">All order statuses</option>
+            {['placed', 'paid', 'accepted', 'printing', 'ready', 'handed_to_rider', 'delivered', 'collected', 'cancelled'].map((value) => (
+              <option value={value} key={value}>{label(value)}</option>
+            ))}
           </select>
         </label>
+        <label className="admin-filter">
+          <span className="sr-only">Filter orders by payment status</span>
+          <select value={paymentStatus} onChange={(event) => { setOffset(0); setPaymentStatus(event.target.value); }}>
+            <option value="all">All payment states</option>
+            {['unpaid', 'pending', 'paid', 'failed', 'refunded'].map((value) => (
+              <option value={value} key={value}>{label(value)}</option>
+            ))}
+          </select>
+        </label>
+        <button className="btn ghost admin-small-btn" onClick={() => setRefreshVersion((v) => v + 1)} disabled={loading}>
+          Refresh
+        </button>
       </div>
+      <p className="note">{loading ? 'Loading orders…' : `${total} ${total === 1 ? 'order' : 'orders'} found`}</p>
       <div className="admin-order-list">
-        {visibleOrders.map((order) => (
-          <OrderCard
-            key={order.id}
-            order={order}
-            userName={userById.get(order.userId)?.name || 'Unknown user'}
-          />
+        {orders.map((order) => (
+          <article className="admin-order" key={order.id}>
+            <div className="admin-order-top">
+              <div>
+                <strong>{order.order_number}</strong>
+                <span className={`admin-status ${order.status}`}>{label(order.status)}</span>
+                <span className="admin-role-chip">{label(order.payment_status)}</span>
+              </div>
+              <strong>{koboMoney(order.total_kobo)}</strong>
+            </div>
+            <div className="admin-order-meta">
+              <span><b>Student</b> {order.user_name} · {order.user_email}</span>
+              <span><b>Shop</b> {order.shop_name}</span>
+              <span><b>Rider</b> {order.rider_name || 'Not assigned'}</span>
+              <span><b>Date</b> {dateLabel(order.created_at, { year: 'numeric', month: 'short', day: 'numeric' })}</span>
+            </div>
+            <button
+              className="btn ghost admin-small-btn"
+              onClick={() => {
+                setOrderHistory(null);
+                setHistoryError('');
+                setSelectedOrderId(order.id);
+              }}
+            >
+              View order history
+            </button>
+          </article>
         ))}
-        {!visibleOrders.length && <div className="card empty">No orders match those filters.</div>}
+        {!loading && !orders.length && <div className="card empty">No orders match those filters.</div>}
+      </div>
+      <div className="row" style={{ justifyContent: 'space-between', marginTop: '14px' }}>
+        <button className="btn ghost" onClick={() => setOffset((value) => Math.max(0, value - limit))} disabled={loading || offset === 0}>Previous</button>
+        <span className="note">{total ? `${offset + 1}–${Math.min(offset + limit, total)} of ${total}` : '0 orders'}</span>
+        <button className="btn ghost" onClick={() => setOffset((value) => value + limit)} disabled={loading || offset + limit >= total}>Next</button>
+      </div>
+    </section>
+  );
+}
+
+function SupportView() {
+  const [reports, setReports] = useState([]);
+  const [filter, setFilter] = useState('open');
+  const [offset, setOffset] = useState(0);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState('');
+  const [notes, setNotes] = useState({});
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const limit = 25;
+
+  useEffect(() => {
+    let active = true;
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    if (filter !== 'all') params.set('status', filter);
+    apiRequest(`/admin/support/reports?${params}`)
+      .then((result) => {
+        if (!active) return;
+        setReports(result.reports);
+        setTotal(result.pagination.total);
+        setError('');
+      })
+      .catch((requestError) => {
+        if (active) {
+          setError(
+            requestError instanceof Error
+              ? requestError.message
+              : 'Could not load reports.',
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [filter, limit, offset, refreshVersion]);
+
+  const updateReport = async (report, status) => {
+    setError('');
+    setNotice('');
+    setBusyId(report.id);
+    try {
+      await apiRequest(`/admin/support/reports/${encodeURIComponent(report.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          status,
+          resolution_note: notes[report.id] || '',
+        }),
+      });
+      setNotice(`Report ${status.replaceAll('_', ' ')}.`);
+      setLoading(true);
+      setRefreshVersion((version) => version + 1);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Could not update this report.');
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  return (
+    <section className="admin-panel">
+      <div className="row">
+        <label>
+          Report status
+          <select
+            value={filter}
+            onChange={(event) => {
+              const nextFilter = event.target.value;
+              if (nextFilter !== filter) {
+                setOffset(0);
+                setError('');
+                setLoading(true);
+                setFilter(nextFilter);
+              }
+            }}
+          >
+            <option value="open">Open</option>
+            <option value="in_progress">In progress</option>
+            <option value="resolved">Resolved</option>
+            <option value="all">All reports</option>
+          </select>
+        </label>
+        <button
+          className="btn ghost"
+          onClick={() => {
+            setError('');
+            setLoading(true);
+            setRefreshVersion((version) => version + 1);
+          }}
+          disabled={loading}
+        >
+          Refresh
+        </button>
+      </div>
+      {error && <p className="er" role="alert">{error}</p>}
+      {notice && <p className="ok" role="status">{notice}</p>}
+      <p className="note">{loading ? 'Loading support reports…' : `${total} reports found`}</p>
+      {reports.map((report) => (
+        <article className="card" key={report.id}>
+          <div className="jh">
+            <b>{report.order_number} · {label(report.category)}</b>
+            <span className="tag">{label(report.status)}</span>
+          </div>
+          <p className="mute">{report.user_name} · {report.user_email} · {report.shop_name}</p>
+          <p>{report.message}</p>
+          <p className="note">Order {label(report.order_status)} · {label(report.payment_status)} · {new Date(report.created_at).toLocaleString()}</p>
+          {report.resolution_note && <p className="note">Resolution: {report.resolution_note}</p>}
+          {report.status !== 'resolved' && (
+            <>
+              <label>
+                Resolution note (required to resolve)
+                <input
+                  maxLength="1000"
+                  value={notes[report.id] || ''}
+                  onChange={(event) => setNotes((current) => ({ ...current, [report.id]: event.target.value }))}
+                />
+              </label>
+              <div className="row">
+                {report.status === 'open' && (
+                  <button className="btn ghost" disabled={busyId === report.id} onClick={() => updateReport(report, 'in_progress')}>
+                    Take report
+                  </button>
+                )}
+                <button className="btn" disabled={busyId === report.id || (notes[report.id] || '').trim().length < 5} onClick={() => updateReport(report, 'resolved')}>
+                  Resolve report
+                </button>
+              </div>
+            </>
+          )}
+        </article>
+      ))}
+      {!loading && !reports.length && <div className="card empty">No support reports match this filter.</div>}
+      <div className="row" style={{ justifyContent: 'space-between', marginTop: '14px' }}>
+        <button className="btn ghost" onClick={() => { setOffset((value) => Math.max(0, value - limit)); setLoading(true); }} disabled={loading || offset === 0}>Previous</button>
+        <span className="note">{total ? `${offset + 1}–${Math.min(offset + limit, total)} of ${total}` : '0 reports'}</span>
+        <button className="btn ghost" onClick={() => { setOffset((value) => value + limit); setLoading(true); }} disabled={loading || offset + limit >= total}>Next</button>
+      </div>
+    </section>
+  );
+}
+
+function StaffView() {
+  const [invitationUrl, setInvitationUrl] = useState('');
+  const [mfaEnrollmentUri, setMfaEnrollmentUri] = useState('');
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const [mfaNotice, setMfaNotice] = useState('');
+  const [mfaError, setMfaError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [resettingMfa, setResettingMfa] = useState(false);
+
+  const createInvitation = async (event) => {
+    event.preventDefault();
+    setError('');
+    setNotice('');
+    setInvitationUrl('');
+    setSubmitting(true);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    try {
+      const result = await apiRequest('/admin/staff/invitations', {
+        method: 'POST',
+        body: JSON.stringify({
+          email: form.get('email'),
+          staff_role: form.get('staff_role'),
+        }),
+      });
+      setInvitationUrl(result.invitation.url);
+      setNotice(`Invitation created for ${result.invitation.email}. It expires ${new Date(result.invitation.expires_at).toLocaleString()}.`);
+      formElement.reset();
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Could not create an invitation.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const resetMfa = async (event) => {
+    event.preventDefault();
+    setMfaError('');
+    setMfaNotice('');
+    setMfaEnrollmentUri('');
+    setResettingMfa(true);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    try {
+      const result = await apiRequest('/admin/staff/mfa-reset', {
+        method: 'POST',
+        body: JSON.stringify({ email: form.get('email') }),
+      });
+      setMfaEnrollmentUri(result.mfa_enrollment_uri);
+      setMfaNotice(`${result.email}: ${result.message}`);
+      formElement.reset();
+    } catch (requestError) {
+      setMfaError(requestError instanceof Error ? requestError.message : 'Could not reset MFA.');
+    } finally {
+      setResettingMfa(false);
+    }
+  };
+
+  return (
+    <section className="admin-panel">
+      <div className="card">
+        <h3>Invite staff</h3>
+        <p className="note">
+          Invite an existing PrintFlow account. The recipient must sign in to that account, accept the single-use link, and enroll an authenticator. Deliver the link securely; this app does not send invitation email.
+        </p>
+        <form className="fm" onSubmit={createInvitation}>
+          <label>
+            Account email
+            <input name="email" type="email" autoComplete="email" required />
+          </label>
+          <label>
+            Staff role
+            <select name="staff_role" defaultValue="reviewer">
+              <option value="reviewer">Application reviewer</option>
+              <option value="support">Support specialist</option>
+              <option value="administrator">Administrator</option>
+            </select>
+          </label>
+          {error && <p className="er" role="alert">{error}</p>}
+          {notice && <p className="ok" role="status">{notice}</p>}
+          {invitationUrl && (
+            <label>
+              Single-use invitation link
+              <input readOnly value={invitationUrl} onFocus={(event) => event.target.select()} />
+            </label>
+          )}
+          <button className="btn" disabled={submitting}>{submitting ? 'Creating…' : 'Create invitation'}</button>
+        </form>
+      </div>
+      <div className="card">
+        <h3>Recover a staff authenticator</h3>
+        <p className="note">
+          This revokes all sessions for that staff account and replaces its TOTP factor. Deliver the new enrollment URI privately; never send it in a public channel.
+        </p>
+        <form className="fm" onSubmit={resetMfa}>
+          <label>
+            Staff account email
+            <input name="email" type="email" autoComplete="email" required />
+          </label>
+          {mfaError && <p className="er" role="alert">{mfaError}</p>}
+          {mfaNotice && <p className="ok" role="status">{mfaNotice}</p>}
+          {mfaEnrollmentUri && (
+            <label>
+              Private authenticator enrollment URI
+              <textarea
+                readOnly
+                rows={3}
+                value={mfaEnrollmentUri}
+                onFocus={(event) => event.target.select()}
+              />
+            </label>
+          )}
+          <button className="btn ghost" disabled={resettingMfa}>
+            {resettingMfa ? 'Resetting…' : 'Reset authenticator'}
+          </button>
+        </form>
       </div>
     </section>
   );
@@ -612,21 +965,45 @@ function ApplicationsView({ staff }) {
   );
 }
 
-export function Admin({
-  staff,
-  onSignOut,
-  users = DEMO_USERS,
-  orders = DEMO_ORDERS,
-}) {
+export function Admin({ staff, onSignOut }) {
   const [tab, setTab] = useState('overview');
   const [signOutError, setSignOutError] = useState('');
   const [signingOut, setSigningOut] = useState(false);
-  const tabs = [
-    ['overview', 'Overview'],
-    ['users', 'Users'],
-    ['orders', 'Orders'],
-    ['applications', 'Applications'],
+  const [staffAccess, setStaffAccess] = useState(null);
+  const [accessError, setAccessError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    apiRequest('/admin/staff/me')
+      .then(({ staff: result }) => {
+        if (active) setStaffAccess(result);
+      })
+      .catch((requestError) => {
+        if (active) {
+          setAccessError(
+            requestError instanceof Error
+              ? requestError.message
+              : 'Could not load staff permissions.',
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const availableTabs = [
+    ['overview', 'Overview', staffAccess?.permissions.analytics],
+    ['users', 'Users', staffAccess?.permissions.users],
+    ['orders', 'Orders', staffAccess?.permissions.orders],
+    ['applications', 'Applications', staffAccess?.permissions.applications],
+    ['support', 'Support', staffAccess?.permissions.support],
+    ['staff', 'Staff access', staffAccess?.permissions.staff],
   ];
+  const tabs = availableTabs.filter(([, , allowed]) => allowed);
+  const activeTab = tabs.some(([value]) => value === tab)
+    ? tab
+    : tabs[0]?.[0];
 
   return (
     <section className="view on" id="v-admin">
@@ -637,7 +1014,10 @@ export function Admin({
               <div>
                 <p className="admin-eyebrow">PRINTFLOW OAU · OPERATIONS</p>
                 <h2>Admin dashboard</h2>
-                <p className="mute">Signed in as {staff.name}, {staff.role}</p>
+                <p className="mute">
+                  Signed in as {staff.name}
+                  {staffAccess && ` · ${roleLabels[staffAccess.role] || label(staffAccess.role)}`}
+                </p>
               </div>
               <div>
                 <button
@@ -662,36 +1042,42 @@ export function Admin({
                 )}
               </div>
             </header>
-            <div className="admin-demo-notice">
-              <strong>Partial prototype</strong>
-              <span>User directory and application review are live. Orders and analytics remain sample records.</span>
-            </div>
-            <div className="admin-tabs" role="tablist" aria-label="Admin dashboard sections">
-              {tabs.map(([value, label]) => (
+            {accessError && <p className="er" role="alert">{accessError}</p>}
+            {!staffAccess && !accessError && <div className="card empty">Loading staff permissions…</div>}
+            {staffAccess && (
+              <div className="admin-tabs" role="tablist" aria-label="Admin dashboard sections">
+              {tabs.map(([value, tabLabel]) => (
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={tab === value}
-                  className={tab === value ? 'on' : ''}
+                  aria-selected={activeTab === value}
+                  className={activeTab === value ? 'on' : ''}
                   key={value}
                   onClick={() => {
                     setTab(value);
                   }}
                 >
-                  {label}
+                  {tabLabel}
                 </button>
               ))}
             </div>
-            {tab === 'overview' ? (
-              <Overview users={users} orders={orders} />
-            ) : tab === 'users' ? (
+            )}
+            {activeTab === 'overview' ? (
+              <Overview />
+            ) : activeTab === 'users' ? (
               <UsersView />
-            ) : tab === 'orders' ? (
-              <OrdersView users={users} orders={orders} />
+            ) : activeTab === 'orders' ? (
+              <OrdersView />
+            ) : activeTab === 'applications' ? (
+              <ApplicationsView staff={staff} />
+            ) : activeTab === 'support' ? (
+              <SupportView />
+            ) : activeTab === 'staff' ? (
+              <StaffView />
             ) : (
-              <ApplicationsView
-                staff={staff}
-              />
+              staffAccess && !accessError && (
+                <div className="card empty">Your staff account has no assigned permissions.</div>
+              )
             )}
           </div>
         </div>

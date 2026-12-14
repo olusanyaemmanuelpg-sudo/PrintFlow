@@ -7,6 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const jwt = require('jsonwebtoken');
 const userModel = require('../../src/models/userModel');
+const staffModel = require('../../src/models/staffModel');
 const riderModel = require('../../src/models/riderModel');
 const shopModel = require('../../src/models/shopModel');
 const uploadModel = require('../../src/models/uploadModel');
@@ -47,6 +48,9 @@ test('exercises rider, shop, order, and upload endpoints and access checks', asy
       phone_verified_at: null,
     };
   });
+  context.mock.method(staffModel, 'findMembership', async (id) => (
+    id === staffId ? { staff_role: 'administrator' } : null
+  ));
 
   context.mock.method(riderModel, 'listOffers', async () => [{ id: 'offer-1' }]);
   context.mock.method(riderModel, 'getAvailability', async () => 'offline');

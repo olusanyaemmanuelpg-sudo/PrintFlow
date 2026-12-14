@@ -48,6 +48,12 @@ async function provisionStaff() {
       throw new Error('The staff role is missing; apply database migrations first');
     }
 
+    await client.query(
+      `INSERT INTO staff_memberships (user_id, staff_role)
+       VALUES ($1, 'administrator')
+       ON CONFLICT (user_id) DO NOTHING`,
+      [userId],
+    );
     await staffMfaModel.createFactor(client, userId, secretCiphertext);
     await client.query('COMMIT');
     console.log(`Provisioned staff account ${email}.`);
