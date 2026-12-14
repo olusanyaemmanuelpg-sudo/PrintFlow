@@ -31,7 +31,6 @@ function App() {
   const [route, setRoute] = useState(routeFromHash),
     [user, setUser] = useState(null),
     [authReady, setAuthReady] = useState(false),
-    [authError, setAuthError] = useState(''),
     [next, setNext] = useState(''),
     [roles, setRoles] = useState({ rider: 'none', shop: 'none' }),
     [staff, setStaff] = useState(null);
@@ -61,9 +60,6 @@ function App() {
         }
       } catch {
         setAccessToken(null);
-        if (active) {
-          setAuthError('Could not restore your session. Check your connection and sign in again.');
-        }
       } finally {
         if (active) setAuthReady(true);
       }
@@ -134,7 +130,6 @@ function App() {
   }, [authReady, user, roles, staff]);
   const signIn = async () => {
     const result = await apiRequest('/me');
-    setAuthError('');
     setUser(result.user);
     setRoles({
       rider: result.user.roles.includes('rider') ? 'approved' : 'none',
@@ -216,7 +211,6 @@ function App() {
         </div>
       </header>
       <main>
-        {authError && <p className="er" role="alert">{authError}</p>}
         {route === 'home' && <Home />}
         {route === 'order' && <Order />}
         {currentRoute === 'ticket' && (
