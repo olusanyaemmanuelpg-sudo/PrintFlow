@@ -37,7 +37,9 @@ function createMessageCentralService({
     } catch {
       throw new MessageCentralError(failureCode);
     }
-    if (!response.ok) throw new MessageCentralError(failureCode);
+    if (!response.ok && responseCode(payload) === '') {
+      throw new MessageCentralError(failureCode);
+    }
     return payload;
   }
 
@@ -75,11 +77,15 @@ function createMessageCentralService({
       },
       'MESSAGE_CENTRAL_DELIVERY_FAILED',
     );
+    const codeFromProvider = responseCode(payload);
     const verificationId =
       payload?.data?.verificationId ??
       payload?.data?.verficationId ??
       payload?.verificationId;
-    if (responseCode(payload) !== '200' || verificationId == null) {
+    if (codeFromProvider === '800') {
+      throw new MessageCentralError('OTP_RATE_LIMITED');
+    }
+    if (codeFromProvider !== '200' || verificationId == null) {
       throw new MessageCentralError('MESSAGE_CENTRAL_DELIVERY_FAILED');
     }
 

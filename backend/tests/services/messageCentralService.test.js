@@ -84,7 +84,7 @@ test('maps invalid and expired provider OTP responses to safe errors', async () 
   );
 
   const invalidSession = createFetch([
-    response({ responseCode: 505 }),
+    response({ responseCode: 505 }, false),
   ]);
   const invalidSessionService = createMessageCentralService({
     credentials,
@@ -110,7 +110,7 @@ test('accepts a provider-confirmed completed verification and maps provider limi
   );
 
   const rateLimited = createFetch([
-    response({ responseCode: 800 }),
+    response({ responseCode: 800 }, false),
   ]);
   const rateLimitedService = createMessageCentralService({
     credentials,
@@ -118,6 +118,18 @@ test('accepts a provider-confirmed completed verification and maps provider limi
   });
   await assert.rejects(
     rateLimitedService.validateOtp('verification-123', '123456'),
+    { code: 'OTP_RATE_LIMITED' },
+  );
+
+  const sendRateLimited = createFetch([
+    response({ responseCode: 800 }, false),
+  ]);
+  const sendRateLimitedService = createMessageCentralService({
+    credentials,
+    fetchImpl: sendRateLimited.fetchImpl,
+  });
+  await assert.rejects(
+    sendRateLimitedService.sendOtp('+2348031234567'),
     { code: 'OTP_RATE_LIMITED' },
   );
 });
