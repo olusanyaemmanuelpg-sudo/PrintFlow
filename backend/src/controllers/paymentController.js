@@ -122,6 +122,13 @@ async function verifyOrderPayment(req, res, next) {
 async function novacWebhook(req, res, next) {
   const clientIp = (req.ip || '').replace(/^::ffff:/, '');
   if (!config.novac.webhookAllowedIps.includes(clientIp)) {
+    console.warn(
+      JSON.stringify({
+        event: 'novac_webhook_source_ip_rejected',
+        request_id: req.requestId,
+        source_ip: clientIp || 'unknown',
+      }),
+    );
     return paymentError(res, 403, 'WEBHOOK_FORBIDDEN', 'Webhook source is not allowed.');
   }
 
