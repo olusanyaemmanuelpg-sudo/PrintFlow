@@ -3,6 +3,7 @@ export const API_BASE_URL = (
 ).replace(/\/+$/, '');
 
 let accessToken = null;
+let refreshPromise = null;
 
 export class ApiError extends Error {
   constructor(message, status, code) {
@@ -34,18 +35,25 @@ function throwResponseError(response, result) {
   );
 }
 
-export async function refreshAccessToken() {
-  const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
-    method: 'POST',
-    credentials: 'include',
-  });
-  const result = await readResponse(response);
-  if (!response.ok || !result?.access_token) {
-    setAccessToken(null);
-    return false;
+export function refreshAccessToken() {
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+      const result = await readResponse(response);
+      if (!response.ok || !result?.access_token) {
+        setAccessToken(null);
+        return false;
+      }
+      setAccessToken(result.access_token);
+      return true;
+    })().finally(() => {
+      refreshPromise = null;
+    });
   }
-  setAccessToken(result.access_token);
-  return true;
+  return refreshPromise;
 }
 
 export async function apiRequest(

@@ -33,12 +33,6 @@ const config = Object.freeze({
   novac: Object.freeze({
     testPublicKey: process.env.NOVAC_TEST_PUBLIC_KEY,
     testSecretKey: process.env.NOVAC_TEST_SECRET_KEY,
-    webhookAllowedIps: (
-      process.env.NOVAC_WEBHOOK_ALLOWED_IPS || '18.233.137.110'
-    )
-      .split(',')
-      .map((ip) => ip.trim())
-      .filter(Boolean),
   }),
   trustedProxyHops: Number(process.env.TRUST_PROXY_HOPS || 0),
   clamav: Object.freeze({

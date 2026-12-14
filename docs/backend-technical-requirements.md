@@ -41,10 +41,11 @@ The current state is:
 Novac is selected for the sandbox integration only. The backend accepts only
 Novac test keys; no production payment credentials or live charges are enabled.
 It verifies transaction reference, amount, currency, test domain, and status
-with Novac before changing order state. Webhook notifications are IP-allowlisted
-and independently verified; browser redirects are not proof of payment. Demo
-QR patterns and fixed delivery codes have been removed. The delivery QR is a
-short-lived signed token used only for rider handoff and is not a pickup ticket.
+with Novac before changing order state. Webhook payloads are treated only as
+signals to verify a stored transaction with Novac; browser redirects are not
+proof of payment. Demo QR patterns and fixed delivery codes have been removed.
+The delivery QR is a short-lived signed token used only for rider handoff and
+is not a pickup ticket.
 The selected rider payout policy is 100% of the customer-facing delivery fee
 for a completed rider delivery; a paid delivery order receives one delivery job
 with that payout value.
@@ -213,7 +214,7 @@ storage configuration still require deployment verification.
 | --- | --- |
 | `POST /api/v1/orders/{orderId}/payments` | Create/reuse a hosted Novac sandbox checkout using the stored order amount. |
 | `POST /api/v1/orders/{orderId}/payments/verify` | Verify a pending payment server-to-server for the order owner. |
-| `POST /api/v1/payments/novac/webhook` | IP-allowlist Novac events, then verify the transaction with Novac before applying it. |
+| `POST /api/v1/payments/novac/webhook` | Validate the event shape and verify its stored transaction reference directly with Novac before applying it. |
 | `POST /api/v1/orders/{orderId}/refunds` | Planned; refunds are not implemented. |
 | `POST /api/v1/internal/payments/reconcile` | Planned; scheduled reconciliation is not implemented. |
 
@@ -231,10 +232,9 @@ payout.
 - Apply migration `010_novac_sandbox_payments.sql` to the intended database
   before using checkout. `npm run db:migrate` applies every unapplied migration.
 - Configure the Novac **test webhook** in the dashboard to
-  `https://<public-api-host>/api/v1/payments/novac/webhook`. Keep
-  `NOVAC_WEBHOOK_ALLOWED_IPS` aligned with Novac's documented source addresses.
-- If the API is behind a reverse proxy, set `TRUST_PROXY_HOPS` to the verified
-  proxy hop count so Express can enforce the Novac source-IP allowlist safely.
+  `https://<public-api-host>/api/v1/payments/novac/webhook`.
+- Webhook payloads are not trusted as proof of payment. The backend only applies
+  transaction details returned by Novac's server-to-server verification API.
 - Test cards and OTP values are listed in
   [Novac's testing guide](https://developer.novacpayment.com/docs/api-basics/testing).
   They are entered only on Novac's hosted checkout.
@@ -475,9 +475,10 @@ must return success without applying the effect twice.
    credentials.
 2. Create checkout sessions only on the backend, using the order total already
    calculated and stored by the backend.
-3. Authenticate webhooks using the provider's documented method. Novac
-   currently documents source-IP allowlisting and server-side transaction
-   verification; do not treat its webhook payload as payment proof.
+3. Authenticate webhooks using the provider's documented method where
+   available. This Novac integration treats webhooks as notifications only and
+   verifies the stored transaction with Novac before applying any state change;
+   never treat the webhook payload as payment proof.
 4. Treat return/redirect URLs as user experience only. A successful redirect
    does not mark an order paid.
 5. Confirm amount, currency, provider account, order reference, and final

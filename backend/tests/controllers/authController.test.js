@@ -10,6 +10,7 @@ const authSessionModel = require('../../src/models/authSessionModel');
 const otpChallengeModel = require('../../src/models/otpChallengeModel');
 const phoneOtpService = require('../../src/services/phoneOtpService');
 const staffMfaService = require('../../src/services/staffMfaService');
+const { config } = require('../../src/config');
 
 const deliveredChallenges = [];
 const originalDeliverOtpChallenge = phoneOtpService.deliverOtpChallenge;
@@ -238,6 +239,10 @@ test('verifies student passwords before issuing a session', async (t) => {
   );
   assert.equal(validResponse.statusCode, 200);
   assert.equal(validResponse.body.user.email, 'student@example.edu');
+  assert.equal(validResponse.cookies[0].options.sameSite,
+    config.nodeEnv === 'production' ? 'none' : 'strict');
+  assert.equal(validResponse.cookies[0].options.secure,
+    config.nodeEnv === 'production');
   assert.ok(validResponse.body.access_token);
   assert.equal(validResponse.cookies.length, 1);
   assert.equal(connect.mock.callCount(), 1);

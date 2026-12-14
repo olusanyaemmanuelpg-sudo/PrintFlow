@@ -1,5 +1,4 @@
 const paymentService = require('../services/paymentService');
-const { config } = require('../config');
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -120,18 +119,6 @@ async function verifyOrderPayment(req, res, next) {
 }
 
 async function novacWebhook(req, res, next) {
-  const clientIp = (req.ip || '').replace(/^::ffff:/, '');
-  if (!config.novac.webhookAllowedIps.includes(clientIp)) {
-    console.warn(
-      JSON.stringify({
-        event: 'novac_webhook_source_ip_rejected',
-        request_id: req.requestId,
-        source_ip: clientIp || 'unknown',
-      }),
-    );
-    return paymentError(res, 403, 'WEBHOOK_FORBIDDEN', 'Webhook source is not allowed.');
-  }
-
   const reference = req.body?.data?.transactionReference;
   if (
     req.body?.notify !== 'transaction' ||

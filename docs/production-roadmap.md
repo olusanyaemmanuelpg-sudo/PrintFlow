@@ -249,8 +249,8 @@ state transitions return a conflict and do not mutate history.
 - Implemented: payment-attempt and provider-event records, unique transaction
   references, test-domain/reference/amount/currency verification, and
   idempotent fulfillment.
-- Implemented: webhook source-IP allowlisting and server-to-server transaction
-  verification; the browser return also requests backend verification.
+- Implemented: server-to-server transaction verification for webhook
+  notifications; the browser return also requests backend verification.
 - Implemented: mark an order paid only after verified provider evidence, then
   create one delivery job with the 100% delivery-fee payout.
 - Still required: configure test keys and a public test webhook URL; test

@@ -34,6 +34,12 @@ URI to the staff member over a secure channel; never commit it or share it in
 public hackathon materials. Staff receive access and refresh tokens only after
 successful password and authenticator-code verification.
 
+In production the refresh cookie is `SameSite=None; Secure` so it can be sent
+when the frontend and API use different origins. Configure `CLIENT_ORIGIN` to
+the frontend's exact HTTPS origin and `VITE_API_BASE_URL` to the API's HTTPS
+base URL. Browsers may block cross-site cookies; using frontend and API
+subdomains of the same custom domain avoids third-party-cookie restrictions.
+
 Set `MESSAGE_CENTRAL_AUTH_TOKEN` to the Auth Token from your Message Central
 dashboard. Keep it on the backend only; do not put it in frontend environment
 variables or paste it into source control. For compatibility, the backend also

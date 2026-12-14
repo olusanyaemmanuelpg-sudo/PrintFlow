@@ -70,3 +70,45 @@ test('checkout route requires authentication and forwards only order ownership a
   });
   assert.equal(missingKey.status, 400);
 });
+
+test('Novac webhook verifies a valid stored reference without relying on sender IP', async (context) => {
+  const reference = `PF-${'a'.repeat(36)}`;
+  const calls = [];
+  context.mock.method(paymentService, 'handleWebhook', async (transactionReference) => {
+    calls.push(transactionReference);
+    return { kind: 'updated', status: 'successful' };
+  });
+
+  const server = app.listen(0);
+  context.after(() => new Promise((resolve) => server.close(resolve)));
+  await new Promise((resolve) => server.once('listening', resolve));
+  const url = `http://127.0.0.1:${server.address().port}/api/v1/payments/novac/webhook`;
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      notify: 'transaction',
+      data: { transactionReference: reference },
+    }),
+  });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    received: true,
+    duplicate_success: false,
+    review_required: false,
+  });
+  assert.deepEqual(calls, [reference]);
+
+  const invalid = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      notify: 'transaction',
+      data: { transactionReference: 'not-a-valid-reference' },
+    }),
+  });
+  assert.equal(invalid.status, 400);
+  assert.deepEqual(calls, [reference]);
+});

@@ -53,7 +53,7 @@ function cookieOptions() {
   return {
     httpOnly: true,
     secure: config.nodeEnv === 'production',
-    sameSite: 'strict',
+    sameSite: config.nodeEnv === 'production' ? 'none' : 'strict',
     path: '/api/v1/auth',
   };
 }
