@@ -444,7 +444,7 @@ function OrdersView() {
           <span className="sr-only">Filter orders by payment status</span>
           <select value={paymentStatus} onChange={(event) => { setOffset(0); setPaymentStatus(event.target.value); }}>
             <option value="all">All payment states</option>
-            {['unpaid', 'pending', 'paid', 'failed', 'refunded'].map((value) => (
+            {['unpaid', 'pending', 'paid', 'failed', 'refunded', 'review_required'].map((value) => (
               <option value={value} key={value}>{label(value)}</option>
             ))}
           </select>

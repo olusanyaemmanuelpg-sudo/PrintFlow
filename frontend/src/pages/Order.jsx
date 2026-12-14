@@ -34,6 +34,7 @@ export function Order() {
   const [selectedQuote, setSelectedQuote] = useState(null);
   const [quoteError, setQuoteError] = useState('');
   const [creatingOrder, setCreatingOrder] = useState(false);
+  const [createdOrderId, setCreatedOrderId] = useState('');
 
   const updateSpecs = (update) => {
     setSpecs(update);
@@ -174,6 +175,7 @@ export function Order() {
     if (!selectedQuote || !uploadId) return;
     setCreatingOrder(true);
     setQuoteError('');
+    let createdId = '';
     try {
       const result = await apiRequest('/orders', {
         method: 'POST',
@@ -183,12 +185,28 @@ export function Order() {
           upload_id: uploadId,
         }),
       });
-      location.hash = `ticket?orderId=${encodeURIComponent(result.order.id)}`;
+      createdId = result.order.id;
+      setCreatedOrderId(createdId);
+      const payment = await apiRequest(
+        `/orders/${encodeURIComponent(createdId)}/payments`,
+        {
+          method: 'POST',
+          headers: { 'Idempotency-Key': crypto.randomUUID() },
+        },
+      );
+      if (!payment.payment_url) {
+        throw new Error('Checkout is not ready. Open your ticket to retry.');
+      }
+      window.location.assign(payment.payment_url);
     } catch (requestError) {
       setQuoteError(
-        requestError instanceof Error
-          ? requestError.message
-          : 'The order could not be created.',
+        createdId
+          ? `Order created, but checkout could not start. Open your ticket to retry. ${
+              requestError instanceof Error ? requestError.message : ''
+            }`
+          : requestError instanceof Error
+            ? requestError.message
+            : 'The order could not be created.',
       );
     } finally {
       setCreatingOrder(false);
@@ -201,8 +219,8 @@ export function Order() {
         <div className="wrap">
           <h2>New print order</h2>
           <p className="mute">
-            PrintFlow calculates and stores the quote on the server. Payment is
-            not available yet.
+            PrintFlow calculates and stores the quote on the server. Payments
+            use Novac hosted sandbox checkout.
           </p>
           <div className="ord">
             <div className="stack">
@@ -381,12 +399,20 @@ export function Order() {
                 onClick={createOrder}
                 disabled={!selectedQuote || !uploadId || creatingOrder}
               >
-                {creatingOrder ? 'Creating order…' : 'Create order (unpaid)'}
+                {creatingOrder ? 'Preparing checkout…' : 'Create order & pay'}
               </button>
               <p className="note">
-                No payment is taken. Your order remains unpaid until payment is
-                integrated and confirmed by the backend.
+                The backend verifies payment with Novac before the shop can
+                fulfill your order. Test credentials only; no live charge.
               </p>
+              {createdOrderId && (
+                <a
+                  className="btn ghost w"
+                  href={`#ticket?orderId=${encodeURIComponent(createdOrderId)}`}
+                >
+                  Open ticket and retry payment
+                </a>
+              )}
             </aside>
           </div>
         </div>

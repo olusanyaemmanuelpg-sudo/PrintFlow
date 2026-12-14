@@ -20,6 +20,8 @@ export function Ticket({ orderId }) {
   const [tracking, setTracking] = useState(null);
   const [reports, setReports] = useState([]);
   const [error, setError] = useState('');
+  const [paymentError, setPaymentError] = useState('');
+  const [paymentBusy, setPaymentBusy] = useState(false);
   const [loading, setLoading] = useState(Boolean(orderId));
   const [reportOpen, setReportOpen] = useState(false);
   const [reportBusy, setReportBusy] = useState(false);
@@ -36,8 +38,33 @@ export function Ticket({ orderId }) {
       if (refreshing) return;
       refreshing = true;
       try {
-        const [orderResult, eventResult, reportResult] = await Promise.all([
-          apiRequest(`/orders/${encodeURIComponent(orderId)}`),
+        let orderResult = await apiRequest(
+          `/orders/${encodeURIComponent(orderId)}`,
+        );
+        if (
+          includeReports &&
+          ['pending', 'failed'].includes(orderResult.order.payment_status)
+        ) {
+          try {
+            await apiRequest(
+              `/orders/${encodeURIComponent(orderId)}/payments/verify`,
+              { method: 'POST' },
+            );
+            orderResult = await apiRequest(
+              `/orders/${encodeURIComponent(orderId)}`,
+            );
+            if (active) setPaymentError('');
+          } catch (verificationError) {
+            if (active) {
+              setPaymentError(
+                verificationError instanceof Error
+                  ? verificationError.message
+                  : 'Payment verification is temporarily unavailable.',
+              );
+            }
+          }
+        }
+        const [eventResult, reportResult] = await Promise.all([
           apiRequest(`/orders/${encodeURIComponent(orderId)}/events`),
           includeReports
             ? apiRequest(`/orders/${encodeURIComponent(orderId)}/reports`)
@@ -79,6 +106,53 @@ export function Ticket({ orderId }) {
       window.clearInterval(timer);
     };
   }, [orderId]);
+
+  const startPayment = async () => {
+    setPaymentBusy(true);
+    setPaymentError('');
+    try {
+      const result = await apiRequest(
+        `/orders/${encodeURIComponent(orderId)}/payments`,
+        {
+          method: 'POST',
+          headers: { 'Idempotency-Key': crypto.randomUUID() },
+        },
+      );
+      if (!result.payment_url) {
+        throw new Error('Novac checkout is not ready. Try again shortly.');
+      }
+      window.location.assign(result.payment_url);
+    } catch (requestError) {
+      setPaymentError(
+        requestError instanceof Error
+          ? requestError.message
+          : 'Payment checkout could not be started.',
+      );
+    } finally {
+      setPaymentBusy(false);
+    }
+  };
+
+  const checkPayment = async () => {
+    setPaymentBusy(true);
+    setPaymentError('');
+    try {
+      await apiRequest(
+        `/orders/${encodeURIComponent(orderId)}/payments/verify`,
+        { method: 'POST' },
+      );
+      const result = await apiRequest(`/orders/${encodeURIComponent(orderId)}`);
+      setOrder(result.order);
+    } catch (requestError) {
+      setPaymentError(
+        requestError instanceof Error
+          ? requestError.message
+          : 'Payment verification is temporarily unavailable.',
+      );
+    } finally {
+      setPaymentBusy(false);
+    }
+  };
 
   const submitReport = async (event) => {
     event.preventDefault();
@@ -179,12 +253,70 @@ export function Ticket({ orderId }) {
                       <small>Share it only when the documents reach you.</small>
                     </div>
                   )}
-                  {order.payment_status !== 'paid' && (
+                  {order.payment_status === 'pending' && (
                     <p className="note">
-                      This order is unpaid. Payment is not available yet; the shop
-                      must not begin printing until payment is confirmed.
+                      Payment is being confirmed by Novac. The shop cannot begin
+                      fulfillment until the backend verifies it.
                     </p>
                   )}
+                  {order.payment_status === 'unpaid' && (
+                    <p className="note">
+                      This order is unpaid. The shop cannot begin fulfillment
+                      until payment is confirmed.
+                    </p>
+                  )}
+                  {order.payment_status === 'failed' && (
+                    <p className="note">
+                      Novac did not confirm the previous attempt. Verify its
+                      status before starting another payment.
+                    </p>
+                  )}
+                  {order.payment_status === 'refunded' && (
+                    <p className="note">
+                      This payment was reversed. Contact PrintFlow support
+                      before continuing.
+                    </p>
+                  )}
+                  {order.payment_status === 'review_required' && (
+                    <p className="note">
+                      Payment was received after this order was cancelled.
+                      PrintFlow support must review it; no fulfillment was started.
+                    </p>
+                  )}
+                  {paymentError && (
+                    <p className="er" role="alert">{paymentError}</p>
+                  )}
+                  {order.payment_status === 'pending' && (
+                    <button
+                      className="btn ghost w"
+                      type="button"
+                      onClick={startPayment}
+                      disabled={paymentBusy}
+                    >
+                      {paymentBusy ? 'Opening checkout…' : 'Continue to payment'}
+                    </button>
+                  )}
+                  {order.payment_status === 'pending' && (
+                    <button
+                      className="btn ghost w"
+                      type="button"
+                      onClick={checkPayment}
+                      disabled={paymentBusy}
+                    >
+                      {paymentBusy ? 'Checking…' : 'Check payment status'}
+                    </button>
+                  )}
+                  {['unpaid', 'failed'].includes(order.payment_status) &&
+                    order.status !== 'cancelled' && (
+                      <button
+                        className="btn w"
+                        type="button"
+                        onClick={startPayment}
+                        disabled={paymentBusy}
+                      >
+                        {paymentBusy ? 'Preparing checkout…' : 'Pay with Novac sandbox'}
+                      </button>
+                    )}
                 </div>
               </div>
               <div className="card">

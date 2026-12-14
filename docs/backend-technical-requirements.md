@@ -5,47 +5,54 @@
 This document records the backend requirements and current implementation for
 PrintFlow OAU. Student ordering, shop price comparison, tickets, shop
 operations, rider workflows, role applications, and staff review are partly or
-fully API-backed. Payments and automatic rider-job creation are not integrated,
-and production deployment still requires operational verification.
+fully API-backed. Novac sandbox checkout and verified payment-backed delivery
+job creation are implemented; production payments and deployment still require
+operational verification.
 
 The backend must provide persistent records, trusted server-side pricing and
 state transitions, secure access to uploaded documents, and reliable payment
-and delivery workflows. Payment and automatic delivery-job creation are not
-yet available.
+and delivery workflows. Payments are sandbox-only and use Novac hosted
+checkout.
 
 ### 1.1 Current implementation baseline
 
 The repository contains a React 19 + Vite 8 frontend and a separate Express
 backend with PostgreSQL migrations and API-backed authentication, shop
-operations, rider operations, uploads, applications, quotes, unpaid orders,
-tracking, signed delivery handoff validation, support reports, and scoped staff
-operations. Payment and automatic rider-job creation are not integrated.
+operations, rider operations, uploads, applications, quotes, orders, tracking,
+signed delivery handoff validation, support reports, and scoped staff
+operations. Novac sandbox payment confirmation creates delivery jobs
+transactionally for paid delivery orders.
+
 The current state is:
 
 | Route | Current behavior | Remaining work |
 | --- | --- | --- |
 | `home` | Approved shops and saved prices/availability load from the API. | Verify production shop records and saved prices. |
-| `order` | Private uploads are ClamAV-scanned; quotes and unpaid orders are server-backed. | Integrate provider checkout only after payment policy and provider selection. |
+| `order` | Private uploads are ClamAV-scanned; quotes, orders, and Novac hosted sandbox checkout are server-backed. | Configure test keys/webhook and run success, failure, replay, and mismatch scenarios. |
 | `ticket` | Owner-authorized order details/events, location polling, persistent support reports, and signed delivery QR for eligible paid jobs. | Review support-action audit coverage; pickup QR is not implemented. |
-| `vendor` | Shop membership, versioned prices/availability, shop-scoped orders, and authorized transitions use the API. | Integrate payment-backed fulfillment and delivery-job creation. |
-| `rider` | Offers, earnings, delivery claims, pickup/completion, consented location, and QR-plus-code handoff use APIs. | Connect delivery-job creation using the selected full-delivery-fee payout, device-test consent/geolocation, and ensure cleanup runs hourly. |
+| `vendor` | Shop membership, versioned prices/availability, shop-scoped orders, and authorized transitions use the API. | Verify paid-order fulfillment in the sandbox. |
+| `rider` | Offers, earnings, delivery claims, pickup/completion, consented location, QR-plus-code handoff, and paid-order delivery jobs use APIs. | Device-test consent/geolocation and ensure cleanup runs hourly. |
 | `login` | Student and staff sign-in use backend password flows; staff require TOTP and registration uses Message Central OTP. | Confirm production SMS setup and MFA recovery. |
 | `forgot-password` / `reset-password` | Forms call backend SMS OTP routes and session revocation. | Test production SMS delivery and operational recovery. |
 | `apply-rider` / `apply-shop` | Private scanned evidence, policy acceptance, applications, scoped staff decisions, and role grants are persistent. | Add withdrawal/aging policy and broader audit review. |
 | `staff` / `admin` | Staff MFA, scoped roles/invitations/recovery, application review, user directory, live orders/analytics, and support triage are API-backed. | Complete access review and broader audit coverage. |
 | `account` | Profile, role data, application status, and sign-out use authenticated backend APIs. | Test session and recovery behavior in the production environment. |
 
-Payment is not integrated; do not treat any provider as selected or live until
-the provider, policy, and sandbox/backend contracts are approved. Demo QR
-patterns and fixed delivery codes have been removed. The delivery QR is a
+Novac is selected for the sandbox integration only. The backend accepts only
+Novac test keys; no production payment credentials or live charges are enabled.
+It verifies transaction reference, amount, currency, test domain, and status
+with Novac before changing order state. Webhook notifications are IP-allowlisted
+and independently verified; browser redirects are not proof of payment. Demo
+QR patterns and fixed delivery codes have been removed. The delivery QR is a
 short-lived signed token used only for rider handoff and is not a pickup ticket.
 The selected rider payout policy is 100% of the customer-facing delivery fee
-for a completed rider delivery. No code creates delivery jobs from paid orders
-yet, so this policy is not active until a payment-confirmation workflow exists.
+for a completed rider delivery; a paid delivery order receives one delivery job
+with that payout value.
 
-Current implementation notes: authenticated users can create quotes and
-unpaid orders, and the frontend does not attempt payment. Upload completion
-requires a configured ClamAV scanner and fails closed if it is unavailable.
+Current implementation notes: authenticated users can create quotes/orders and
+start Novac sandbox checkout using the server-stored order total. The frontend
+never sets payment status. Apply migration 010 before enabling checkout. Upload
+completion requires a configured ClamAV scanner and fails closed if unavailable.
 Application evidence is retained while pending and for seven days after a
 decision; unattached uploads expire after seven days.
 
@@ -179,7 +186,7 @@ an expired quote or a changed price and ask the client to obtain a new quote.
 | `POST /api/v1/uploads` | Request a short-lived, restricted upload URL and create a pending upload record. |
 | `POST /api/v1/uploads/{uploadId}/complete` | Confirm upload completion and synchronously scan with configured ClamAV; scanner failure blocks use. |
 | `GET /api/v1/orders` | List the authenticated user's orders with cursor pagination. |
-| `POST /api/v1/orders` | Create an unpaid order from a scan-clean upload and current quote. Require an idempotency key. |
+| `POST /api/v1/orders` | Create an order from a scan-clean upload and current quote. Require an idempotency key. |
 | `GET /api/v1/orders/{orderId}` | Return authorized order details and current status. |
 | `GET /api/v1/orders/{orderId}/events` | Read order status history; optional SSE/WebSocket can provide live updates. |
 | `GET /api/v1/orders/{orderId}/tracking` | Return the fresh rider location to the order owner only. |
@@ -204,15 +211,34 @@ storage configuration still require deployment verification.
 
 | Method and path | Purpose |
 | --- | --- |
-| `POST /api/v1/orders/{orderId}/checkout` | Create a payment session server-side with the provider. |
-| `POST /api/v1/webhooks/payments/{provider}` | Receive provider events; verify signature against the raw request body. |
-| `GET /api/v1/orders/{orderId}/payment` | Return payment status to an authorized customer/shop. |
-| `POST /api/v1/orders/{orderId}/refunds` | Authorized refund request; enforce policy and record provider result. |
-| `POST /api/v1/internal/payments/reconcile` | Restricted scheduled/manual reconciliation with provider records. |
+| `POST /api/v1/orders/{orderId}/payments` | Create/reuse a hosted Novac sandbox checkout using the stored order amount. |
+| `POST /api/v1/orders/{orderId}/payments/verify` | Verify a pending payment server-to-server for the order owner. |
+| `POST /api/v1/payments/novac/webhook` | IP-allowlist Novac events, then verify the transaction with Novac before applying it. |
+| `POST /api/v1/orders/{orderId}/refunds` | Planned; refunds are not implemented. |
+| `POST /api/v1/internal/payments/reconcile` | Planned; scheduled reconciliation is not implemented. |
 
 Never expose a client endpoint that sets `paid=true`. A browser redirect after
-checkout is not proof of payment. Confirm payment from a verified webhook and,
-where necessary, a server-to-server provider lookup.
+checkout is not proof of payment. Confirm payment only from the verified
+Novac transaction response. Webhook processing and browser-return verification
+are idempotent; paid delivery orders create one job with the full delivery-fee
+payout.
+
+#### Sandbox setup
+
+- Add the Novac **test** public and secret keys to the backend secret store as
+  `NOVAC_TEST_PUBLIC_KEY` and `NOVAC_TEST_SECRET_KEY`. Never put either key in
+  frontend environment variables or share them in chat.
+- Apply migration `010_novac_sandbox_payments.sql` to the intended database
+  before using checkout. `npm run db:migrate` applies every unapplied migration.
+- Configure the Novac **test webhook** in the dashboard to
+  `https://<public-api-host>/api/v1/payments/novac/webhook`. Keep
+  `NOVAC_WEBHOOK_ALLOWED_IPS` aligned with Novac's documented source addresses.
+- If the API is behind a reverse proxy, set `TRUST_PROXY_HOPS` to the verified
+  proxy hop count so Express can enforce the Novac source-IP allowlist safely.
+- Test cards and OTP values are listed in
+  [Novac's testing guide](https://developer.novacpayment.com/docs/api-basics/testing).
+  They are entered only on Novac's hosted checkout.
+- Refunds, live keys, live charges, payouts, and settlement are not enabled.
 
 ### Shop operations
 
@@ -359,15 +385,13 @@ financial records.
 
 ### Payment and financial records
 
-- **payments**: `id`, `order_id`, provider, provider payment/session reference,
-  status (`created`, `pending`, `succeeded`, `failed`, `cancelled`,
-  `refunded`, `partially_refunded`), amount in kobo, currency, provider
-  transaction reference, timestamps. Add unique constraints on provider
-  references and appropriate one-active-payment policy per order.
-- **payment_webhook_events**: `id`, provider, unique provider event ID,
-  event type, received timestamp, signature verification result, processing
-  status, processed timestamp, safe error details. Never store secrets or
-  unnecessary full payloads.
+- **payments** (migration 010): one record per Novac checkout attempt, with a
+  unique transaction reference, user-scoped idempotency key, amount in kobo,
+  NGN currency, sandbox domain, status, and hosted checkout URL. A partial
+  unique index allows only one active attempt per order.
+- **payment_provider_events** (migration 010): unique payment/status pairs
+  prevent duplicate provider events from applying fulfillment effects twice.
+  Raw webhook payloads, card details, and secrets are not stored.
 - **refunds**: `id`, payment ID, provider refund reference, amount in kobo,
   status, reason, requested/processed timestamps, actor ID.
 - **ledger_entries**: immutable double-entry or balanced journal entries for
@@ -451,8 +475,9 @@ must return success without applying the effect twice.
    credentials.
 2. Create checkout sessions only on the backend, using the order total already
    calculated and stored by the backend.
-3. Verify webhook signatures using the provider's documented method and the
-   unmodified raw request body. Reject invalid signatures.
+3. Authenticate webhooks using the provider's documented method. Novac
+   currently documents source-IP allowlisting and server-side transaction
+   verification; do not treat its webhook payload as payment proof.
 4. Treat return/redirect URLs as user experience only. A successful redirect
    does not mark an order paid.
 5. Confirm amount, currency, provider account, order reference, and final
@@ -553,8 +578,9 @@ reason, timestamp, and audit event.
 3. Implement auth, roles, shop applications, staff MFA, and audit trail.
 4. Implement shop profiles, versioned prices, quote calculation, private
    uploads, and order creation.
-5. Integrate hosted checkout, signed webhooks, idempotent processing, ledger,
-   and reconciliation.
+5. Complete Novac sandbox checkout, server-side verification, idempotency, and
+   webhook acceptance tests. Before live payments, implement ledger,
+   reconciliation, refund, and settlement workflows.
 6. Implement shop order transitions, atomic rider claiming, delivery codes,
    location privacy/retention, and notifications.
 7. Replace prototype-local state with API-backed loading, mutations, loading
@@ -562,16 +588,16 @@ reason, timestamp, and audit event.
 8. Run concurrency, security, provider sandbox, backup restore, and end-to-end
    acceptance tests before production launch.
 
-## 13. Decisions to confirm before implementation
+## 13. Decisions to confirm before production
 
 - What is meant by “our parent”: the parent organization, parent web
   application, or a shared parent backend?
 - Does the implementation adopt the existing React/Vite frontend unchanged,
   and what backend framework/runtime will own the API and worker?
 - Which identity provider and OAU email/phone verification rules are required?
-- Which NGN payment provider (including Novac if it is actually selected)
-  supports the required collection, refunds, and
-  payouts?
+- Which live NGN payment provider and operational policies support collection,
+  refunds, and payouts? Novac is selected for sandbox testing only; live
+  collection, refunds, payouts, and settlement remain unapproved.
 - Are shops paid directly by the provider or through a platform settlement
   ledger?
 - What are the exact cancellation, refund, dispute, and commission rules?
@@ -586,9 +612,9 @@ reason, timestamp, and audit event.
 ## 14. Current launch limitations
 
 The repository includes backend-authoritative authentication, OTP, staff MFA,
-application review, shop prices, unpaid orders, rider claims, delivery codes,
-and signed QR validation for assigned paid delivery jobs. Payment is not
-integrated, and no workflow currently creates delivery jobs from paid orders.
+application review, shop prices, Novac sandbox checkout, verified order payment,
+paid-order delivery jobs, rider claims, delivery codes, and signed QR validation.
+Live payment operations remain disabled.
 The deployment still needs production ClamAV/R2 configuration, scheduled
 cleanup, live SMS verification, database migration/integration checks, backups,
 monitoring, and real-device validation before launch.

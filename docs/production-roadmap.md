@@ -10,14 +10,13 @@ readiness.
 
 The current site combines working API-backed flows with remaining launch
 gates. Authentication, live shop prices, scanned uploads, applications and
-staff decisions, server quotes/unpaid orders, vendor and rider operations,
+staff decisions, server quotes/orders, vendor and rider operations,
 ticket tracking, signed delivery handoff validation, support reports, scoped
 staff access, audited support triage, and live admin order/analytics views now
-use the backend.
-Payment and automatic rider-job creation remain unavailable. Production
-infrastructure, operational controls, and real-device validation are also
-outstanding. Do not process real payments until the relevant launch gates
-below are complete.
+use the backend. Novac sandbox checkout and verified paid-order delivery-job
+creation are implemented. Production infrastructure, operational controls,
+and real-device validation are still outstanding. Do not process real payments
+until the relevant launch gates below are complete.
 
 For detailed API shapes, database entities, PostgreSQL concurrency rules, and
 security principles, see [Backend and Data Requirements](./backend-technical-requirements.md).
@@ -25,10 +24,10 @@ security principles, see [Backend and Data Requirements](./backend-technical-req
 ## Current repository status
 
 The repository currently contains React 19 and Vite 8 frontend code. It does
-not yet contain a production-ready marketplace or payment service, nor a
-general-purpose background worker. The Express backend includes PostgreSQL
-migrations, private object storage, a synchronous ClamAV scanner, application
-review, shop operations, quotes, unpaid order creation, rider APIs, and
+not yet contain a production-ready live payment service or a general-purpose
+background worker. The Express backend includes PostgreSQL migrations, private
+object storage, a synchronous ClamAV scanner, application review, shop
+operations, quotes, order creation, Novac sandbox payments, rider APIs, and
 owner-authorized ticket tracking. The repository includes a Railway-ready
 private ClamAV image and setup instructions; the production service still needs
 to be created and connected in Railway.
@@ -37,16 +36,16 @@ to be created and connected in Railway.
 | --- | --- | --- |
 | Navigation and account state | Sessions and `/api/v1/me` restore account roles; route guards are client-side presentation. | Continue enforcing all access through API authorization. |
 | Authentication | Email/password, phone OTP, password reset, profile, refresh sessions, staff TOTP, scoped staff roles, invitations, and MFA recovery are API-backed. | Verify production SMS delivery and operational recovery procedures. |
-| Shop/order flow | Private uploads are scanned; quotes and unpaid orders are server-backed. | Integrate verified payments before any shop fulfillment. |
+| Shop/order flow | Private uploads are scanned; quotes, orders, and Novac sandbox checkout are server-backed. | Configure test keys/webhook and complete the sandbox scenarios. |
 | Shop dashboard | Shop-scoped orders, versioned prices, availability, metrics, and transitions use APIs. | Add richer order detail and delivery handoff integration. |
-| Rider flow | Backend APIs and UI support approval, online eligibility, atomic claims, consented location, ledger-backed earnings, and QR-plus-code handoff validation. | Connect paid-order job creation using the selected full-delivery-fee payout; verify consent/recovery on devices, schedule cleanup, and run PostgreSQL race tests. |
+| Rider flow | Backend APIs and UI support approval, online eligibility, atomic claims, consented location, ledger-backed earnings, QR-plus-code handoff validation, and delivery jobs created for verified paid orders. | Verify consent/recovery on devices, schedule cleanup, and run PostgreSQL race tests. |
 | Admin | Application review, scoped staff roles, invitations/MFA recovery, live order search/history, PostgreSQL analytics, support triage, and the staff user directory are API-backed. | Complete broader audit coverage and production access review. |
 | Ticket/support | Owner-authorized order status/events, tracking, support reports, and signed delivery handoff QR are API-backed. | Complete support-action audit review and configure a real map provider if map display is needed. |
 
-The `Novac` checkout copy is an interface mock, not a confirmed or integrated
-payment implementation. Selection of an NGN provider, including Novac, is a
-Phase 0 decision. Fixed frontend OTP, delivery-code, order-number, and QR
-values must remain disabled from production use.
+Novac is selected for sandbox testing only. The integration accepts only Novac
+test keys, verifies payment server-to-server, and does not enable live charges,
+refunds, payouts, or settlement. Fixed frontend OTP, delivery-code,
+order-number, and QR values must remain disabled from production use.
 
 ## Product requirement: PostgreSQL
 
@@ -225,13 +224,15 @@ when it was placed.
   and verify browser-signed uploads reach the scanner.
 - Implemented: seven-day upload expiry and cleanup command; application
   evidence is retained until decision and for seven days afterward.
-- Implemented: quote-backed unpaid order creation with idempotency, student
+- Implemented: quote-backed order creation with idempotency, student
   order listing, owner-only events/tracking, and support reports.
 - Implemented: content-based MIME validation for supported PDF, JPEG, PNG, and
   DOCX uploads.
-- Still required: payment/cancellation policy, payment-backed transitions,
-  and delivery-job creation. Signed QR validation is implemented for an
-  assigned, paid job, but no production dispatch source creates those jobs.
+- Implemented: verified payment-backed transitions and one delivery job for
+  each paid delivery order, with the selected 100% delivery-fee payout.
+- Still required: cancellation/refund policy and sandbox-to-production
+  operational review. Signed QR validation is implemented for assigned paid
+  jobs.
 - Configure and verify a production ClamAV service, including private
   networking, scanner resources, signature updates, and fail-closed behavior.
 - Order, Ticket, Vendor, and Rider use the APIs; validate the rider consent and
@@ -243,30 +244,34 @@ state transitions return a conflict and do not mutate history.
 
 ### Phase 7 — Payment, reconciliation, and financial records
 
-- Integrate payment-provider sandbox first; use hosted checkout/tokenization.
-- Create provider sessions only from the backend using the stored order total.
-- Add payment records, unique provider references, webhook inbox, refunds, and
-  immutable ledger entries.
-- Verify webhook signatures against the raw body; validate provider account,
-  order, amount, and currency. Handle duplicate/out-of-order webhook events
-  idempotently.
-- Mark an order paid only after verified provider evidence, never from a browser
-  redirect or client-side button.
-- Implement reconciliation against provider reports, refund/dispute handling,
-  and operational alerts.
-- Change [Order.jsx](../src/Order.jsx) to launch real checkout and poll/subscribe
-  to server payment status.
+- Implemented: Novac hosted sandbox checkout, using the server-stored order
+  total and test public key.
+- Implemented: payment-attempt and provider-event records, unique transaction
+  references, test-domain/reference/amount/currency verification, and
+  idempotent fulfillment.
+- Implemented: webhook source-IP allowlisting and server-to-server transaction
+  verification; the browser return also requests backend verification.
+- Implemented: mark an order paid only after verified provider evidence, then
+  create one delivery job with the 100% delivery-fee payout.
+- Still required: configure test keys and a public test webhook URL; test
+  success, failure, late success, duplicate notifications, mismatches, and
+  provider outages.
+- Still required before live payments: approve refund/dispute/cancellation,
+  shop-settlement, and reconciliation policies; implement refunds and ledger
+  records; review alerts and operational recovery.
+- [Order.jsx](../frontend/src/pages/Order.jsx) launches hosted sandbox
+  checkout; the ticket reads payment status from the backend.
 
-**Acceptance checks:** replayed webhook cannot double-credit; amount/currency
-mismatch cannot mark an order paid; browser cannot forge success; provider
-timeouts reconcile to a known state; ledger entries balance.
+**Acceptance checks:** replayed webhook cannot create a duplicate delivery job;
+amount/currency mismatch cannot mark an order paid; browser cannot forge
+success; failed verification leaves the order unpaid.
 
 ### Phase 8 — Shop dashboard and fulfillment
 
 - Implemented: shop-scoped order lists, dashboard metrics, availability,
   versioned prices, and authorized status transitions.
-- Still required: payment-gated fulfillment and delivery-job creation;
-  transitions must not enable printing before verified payment.
+- Implemented: shop transitions require verified paid status; rider delivery
+  jobs are created only after payment verification.
 - Add notifications through a transactional outbox so status updates are
   durable and retryable.
 
