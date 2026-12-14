@@ -15,7 +15,7 @@ async function createUpload(
 
 async function markUploadComplete(uploadId, userId) {
   const result = await pool.query(
-    `SELECT id, object_key, byte_size, scan_status, lifecycle_status
+    `SELECT id, object_key, media_type, byte_size, scan_status, lifecycle_status
      FROM uploads
      WHERE id = $1 AND user_id = $2 AND expires_at > now()
        AND lifecycle_status != 'deleted'`,

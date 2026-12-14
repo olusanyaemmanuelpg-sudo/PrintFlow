@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { apiRequest } from '../api.js';
+import { apiRequest, uploadPrivateDocument } from '../api.js';
 
 const POLICY_VERSION = '1.0';
 
@@ -14,31 +14,11 @@ const documentRequirements = {
 };
 
 async function uploadEvidence(file) {
-  if (file.size > 25 * 1024 * 1024) {
-    throw new Error('Evidence files must be 25 MB or smaller.');
-  }
-  const result = await apiRequest('/uploads', {
-    method: 'POST',
-    body: JSON.stringify({
-      filename: file.name,
-      content_type: file.type,
-      byte_size: file.size,
-    }),
+  return uploadPrivateDocument(file, {
+    tooLargeMessage: 'Evidence files must be 25 MB or smaller.',
+    uploadFailedMessage: 'The evidence file could not be uploaded.',
+    verificationFailedMessage: 'The file could not be verified.',
   });
-  const uploaded = await fetch(result.upload_url, {
-    method: 'PUT',
-    headers: { 'Content-Type': file.type },
-    body: file,
-  });
-  if (!uploaded.ok) throw new Error('The evidence file could not be uploaded.');
-  const completed = await apiRequest(
-    `/uploads/${encodeURIComponent(result.upload.id)}/complete`,
-    { method: 'POST' },
-  );
-  if (completed.upload?.scan_status !== 'clean') {
-    throw new Error('The file did not pass the malware scan.');
-  }
-  return result.upload.id;
 }
 
 export function Apply({ kind, roleStatus }) {
@@ -89,7 +69,7 @@ export function Apply({ kind, roleStatus }) {
       setError(
         requestError instanceof Error
           ? requestError.message
-          : 'The evidence file could not be scanned.',
+          : 'The evidence file could not be uploaded.',
       );
     } finally {
       setUploading((current) => ({ ...current, [documentType]: false }));
@@ -106,7 +86,7 @@ export function Apply({ kind, roleStatus }) {
       return;
     }
     if (requirements.some(({ type }) => !documents[type])) {
-      setError('Upload and scan each required evidence file before submitting.');
+      setError('Upload each required evidence file before submitting.');
       return;
     }
 
@@ -185,7 +165,7 @@ export function Apply({ kind, roleStatus }) {
           <div className="rapp">
             <h2>{rider ? 'Apply to be a rider' : 'Apply to list your print shop'}</h2>
             <p className="mute" style={{ margin: '6px 0 20px' }}>
-              Required evidence is uploaded privately and scanned before it can
+              Required evidence is uploaded privately and verified before it can
               be attached to your application.
             </p>
             {application?.status === 'rejected' && (
@@ -264,9 +244,9 @@ export function Apply({ kind, roleStatus }) {
                   />
                   <span className="note">
                     {uploading[type]
-                      ? 'Uploading and scanning…'
+                      ? 'Uploading and verifying…'
                       : documents[type]
-                        ? 'Scanned and ready.'
+                        ? 'Uploaded and ready.'
                         : 'Upload a JPEG, PNG, or PDF no larger than 25 MB.'}
                   </span>
                 </label>

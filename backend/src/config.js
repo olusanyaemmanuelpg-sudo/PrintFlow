@@ -1,3 +1,11 @@
+function parseBooleanEnv(value, defaultValue = false) {
+  if (value === undefined || value === '') return defaultValue;
+  const normalized = String(value).trim().toLowerCase();
+  if (['true', '1', 'yes', 'on'].includes(normalized)) return true;
+  if (['false', '0', 'no', 'off'].includes(normalized)) return false;
+  return undefined;
+}
+
 const config = Object.freeze({
   nodeEnv: process.env.NODE_ENV || 'development',
   port: Number(process.env.PORT || 5000),
@@ -17,8 +25,7 @@ const config = Object.freeze({
   clientOriginConfigured: Boolean(process.env.CLIENT_ORIGIN),
   messageCentral: Object.freeze({
     authToken:
-      process.env.MESSAGE_CENTRAL_AUTH_TOKEN ||
-      process.env.MESSAGE_CENTRAL_KEY,
+      process.env.MESSAGE_CENTRAL_AUTH_TOKEN || process.env.MESSAGE_CENTRAL_KEY,
     baseUrl:
       process.env.MESSAGE_CENTRAL_BASE_URL ||
       'https://cpaas.messagecentral.com',
@@ -26,20 +33,26 @@ const config = Object.freeze({
   novac: Object.freeze({
     testPublicKey: process.env.NOVAC_TEST_PUBLIC_KEY,
     testSecretKey: process.env.NOVAC_TEST_SECRET_KEY,
-    webhookAllowedIps: (process.env.NOVAC_WEBHOOK_ALLOWED_IPS || '18.233.137.110')
+    webhookAllowedIps: (
+      process.env.NOVAC_WEBHOOK_ALLOWED_IPS || '18.233.137.110'
+    )
       .split(',')
       .map((ip) => ip.trim())
       .filter(Boolean),
   }),
   trustedProxyHops: Number(process.env.TRUST_PROXY_HOPS || 0),
   clamav: Object.freeze({
+    enabled: parseBooleanEnv(process.env.MALWARE_SCAN_ENABLED, false),
     host: process.env.CLAMAV_HOST,
     port: Number(process.env.CLAMAV_PORT || 3310),
   }),
 });
 
 function getJwtAccessSecret() {
-  if (!config.jwtAccessSecret || Buffer.byteLength(config.jwtAccessSecret) < 32) {
+  if (
+    !config.jwtAccessSecret ||
+    Buffer.byteLength(config.jwtAccessSecret) < 32
+  ) {
     throw new Error('JWT_ACCESS_SECRET must contain at least 32 bytes');
   }
 
@@ -102,7 +115,11 @@ function assertConfig() {
   getJwtAccessSecret();
   getDeliveryCodeEncryptionKey();
 
-  if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) {
+  if (
+    !Number.isInteger(config.port) ||
+    config.port < 1 ||
+    config.port > 65535
+  ) {
     throw new Error('PORT must be an integer between 1 and 65535');
   }
 
@@ -127,6 +144,9 @@ function assertConfig() {
   if (config.nodeEnv === 'production') {
     getStaffMfaEncryptionKey();
   }
+  if (typeof config.clamav.enabled !== 'boolean') {
+    throw new Error('MALWARE_SCAN_ENABLED must be a boolean (true or false)');
+  }
   if (
     !Number.isInteger(config.clamav.port) ||
     config.clamav.port < 1 ||
@@ -145,7 +165,11 @@ function assertConfig() {
       'Production OTP delivery requires MESSAGE_CENTRAL_AUTH_TOKEN',
     );
   }
-  if (config.nodeEnv === 'production' && !config.clamav.host) {
+  if (
+    config.clamav.enabled &&
+    config.nodeEnv === 'production' &&
+    !config.clamav.host
+  ) {
     throw new Error('Production document scanning requires CLAMAV_HOST');
   }
 }

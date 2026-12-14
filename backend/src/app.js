@@ -4,7 +4,7 @@ const { rateLimit } = require('express-rate-limit');
 const crypto = require('node:crypto');
 const { pool } = require('./database/pool');
 const { config, getClientOrigin } = require('./config');
-const { checkScanner } = require('./services/malwareScanner');
+const malwareScanner = require('./services/malwareScanner');
 const authRoutes = require('./routes/authRoutes');
 const userRoutes = require('./routes/userRoutes');
 const shopRoutes = require('./routes/shopRoutes');
@@ -79,9 +79,11 @@ app.get('/ready', async (req, res) => {
     );
   }
 
-  if (config.clamav.host) {
+  if (!config.clamav.enabled) {
+    dependencies.scanner = 'paused';
+  } else if (config.clamav.host) {
     try {
-      await checkScanner();
+      await malwareScanner.checkScanner();
       dependencies.scanner = 'ready';
     } catch (error) {
       dependencies.scanner = 'unavailable';
@@ -98,7 +100,9 @@ app.get('/ready', async (req, res) => {
 
   const ready =
     dependencies.database === 'ready' &&
-    (config.nodeEnv !== 'production' || dependencies.scanner === 'ready');
+    (!config.clamav.enabled ||
+      config.nodeEnv !== 'production' ||
+      dependencies.scanner === 'ready');
   return res.status(ready ? 200 : 503).json({
     status: ready ? 'ready' : 'not_ready',
     dependencies,

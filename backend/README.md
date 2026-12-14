@@ -17,10 +17,11 @@
 
 1. Copy `.env.example` to `.env`; set `DATABASE_URL`, a random 32-byte
    `JWT_ACCESS_SECRET`, a base64-encoded 32-byte `DELIVERY_CODE_ENCRYPTION_KEY`,
-   a base64-encoded 32-byte `STAFF_MFA_ENCRYPTION_KEY`, Message Central
-   credentials, and a reachable ClamAV `clamd` service configured by
-   `CLAMAV_HOST` and `CLAMAV_PORT`. Generate encryption keys with
-   `openssl rand -base64 32`.
+   a base64-encoded 32-byte `STAFF_MFA_ENCRYPTION_KEY`, and Message Central
+   credentials. Malware scanning is paused by default (`MALWARE_SCAN_ENABLED=false`).
+   To re-enable ClamAV scanning later, set `MALWARE_SCAN_ENABLED=true` along
+   with a reachable ClamAV `clamd` service via `CLAMAV_HOST` and `CLAMAV_PORT`.
+   Generate encryption keys with `openssl rand -base64 32`.
 2. Create the PostgreSQL database named in `DATABASE_URL`.
 3. Run `npm run db:migrate`.
 4. Start the API with `npm run dev`; production uses `npm start`.
@@ -49,18 +50,24 @@ assign it a public domain. The official ClamAV image runs `clamd` on TCP port
 3310, updates its signature database with FreshClam, and is configured to
 accept 30 MiB streams/files (the API upload limit is 25 MiB).
 
-Set these variables on the backend service:
+Set these variables on the backend service when enabling ClamAV scanning:
 
 ```env
+MALWARE_SCAN_ENABLED=true
 CLAMAV_HOST=clamav.railway.internal
 CLAMAV_PORT=3310
 ```
 
+When `MALWARE_SCAN_ENABLED=false` (the default while paused), uploads still
+require R2 storage, byte-size verification, and file-signature validation, but
+skip the ClamAV socket scan and `/ready` does not require ClamAV.
+
 Budget at least 4 GiB of RAM for ClamAV and allow several minutes for its
 signature database to load after a cold start. `clamd` TCP has no
 authentication, so never expose port 3310 publicly. Railway must keep both
-services in the same environment; deploy the ClamAV service before enabling
-uploads on the API. The API deliberately fails closed if ClamAV is unreachable.
+services in the same environment; deploy the ClamAV service before setting
+`MALWARE_SCAN_ENABLED=true`. When enabled, the API fails closed if ClamAV is
+unreachable.
 
 Configure the R2 bucket's CORS rules in Cloudflare Dashboard → R2 → bucket →
 Settings → CORS. Start from [`deploy/r2-cors.example.json`](../deploy/r2-cors.example.json),
@@ -72,7 +79,8 @@ can scan the file. Verify a real browser upload in each environment and then
 confirm the API marks it clean.
 
 `GET /health` is a liveness check. Configure the platform to use `GET /ready`
-for readiness: it checks PostgreSQL and, in production, ClamAV's `PONG` response.
+for readiness: it checks PostgreSQL and, when `MALWARE_SCAN_ENABLED=true` in
+production, ClamAV's `PONG` response.
 Responses include a request ID; structured logs carry the same ID without
 logging request bodies, tokens, or search terms.
 
@@ -117,13 +125,16 @@ Nigerian number, then ensure the account has sufficient balance for real
 verification messages. A successful test does not guarantee delivery on every
 carrier or recipient number.
 
-Uploads are scanned synchronously over ClamAV's `clamd` INSTREAM protocol before
-they become quoteable or downloadable. Configure the daemon's stream limit to
-at least 25 MiB. If the scanner is unavailable, the upload remains pending and
-the API fails closed; do not mark it clean manually. Infected or size-mismatched
-objects are rejected. Schedule `npm run db:cleanup-uploads` at least daily to
-delete expired objects. New uploads expire after seven days; application
-evidence is extended to seven days after a staff decision.
+When `MALWARE_SCAN_ENABLED=true`, uploads are scanned synchronously over
+ClamAV's `clamd` INSTREAM protocol before they become quoteable or
+downloadable. Configure the daemon's stream limit to at least 25 MiB. If the
+scanner is enabled and unavailable, the upload remains pending and the API fails
+closed; do not mark it clean manually. When `MALWARE_SCAN_ENABLED=false`
+(paused), uploads still validate byte size and file headers before becoming
+ready. Infected, malformed, or size-mismatched objects are rejected. Schedule
+`npm run db:cleanup-uploads` at least daily to delete expired objects. New
+uploads expire after seven days; application evidence is extended to seven days
+after a staff decision.
 
 ## Authentication routes
 

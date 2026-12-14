@@ -5,14 +5,10 @@ const os = require('node:os');
 const path = require('node:path');
 const { Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
+const { config } = require('../config');
 const uploadModel = require('../models/uploadModel');
-const {
-  createUploadUrl,
-  createDownloadUrl,
-  deleteObject,
-  getObjectForScanning,
-} = require('./r2Service');
-const { scanStream } = require('./malwareScanner');
+const r2Service = require('./r2Service');
+const malwareScanner = require('./malwareScanner');
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const MAX_DOCX_ENTRIES = 4096;
@@ -167,7 +163,7 @@ async function rejectUpload(uploadId, objectKey) {
     error.code = 'UPLOAD_SCAN_STATE_CONFLICT';
     throw error;
   }
-  await deleteObject(objectKey);
+  await r2Service.deleteObject(objectKey);
   await uploadModel.markObjectDeleted(uploadId);
   return { scan_status: 'rejected', lifecycle_status: 'deleted' };
 }
@@ -183,7 +179,7 @@ async function createUpload({ userId, filename, contentType, size }) {
     contentType,
     size,
   });
-  const uploadUrl = await createUploadUrl(objectKey, contentType);
+  const uploadUrl = await r2Service.createUploadUrl(objectKey, contentType);
   return { upload, uploadUrl };
 }
 
@@ -201,15 +197,19 @@ async function getDownloadUrl(uploadId, userId, isStaff = false) {
       uploadId,
     );
   }
-  return createDownloadUrl(object.object_key);
+  return r2Service.createDownloadUrl(object.object_key);
 }
 
-async function completeUpload(uploadId, userId) {
+async function completeUpload(
+  uploadId,
+  userId,
+  { scanEnabled = config.clamav.enabled } = {},
+) {
   const upload = await uploadModel.markUploadComplete(uploadId, userId);
   if (!upload) return null;
   if (upload.scan_status !== 'pending') return upload;
 
-  const object = await getObjectForScanning(upload.object_key);
+  const object = await r2Service.getObjectForScanning(upload.object_key);
   if (
     !object.Body ||
     Number(object.ContentLength) !== Number(upload.byte_size) ||
@@ -266,12 +266,16 @@ async function completeUpload(uploadId, userId) {
       };
     }
 
-    const result = await scanStream(fs.createReadStream(temporaryFile));
-    if (result === 'infected') {
-      return {
-        ...upload,
-        ...(await rejectUpload(uploadId, upload.object_key)),
-      };
+    if (scanEnabled) {
+      const result = await malwareScanner.scanStream(
+        fs.createReadStream(temporaryFile),
+      );
+      if (result === 'infected') {
+        return {
+          ...upload,
+          ...(await rejectUpload(uploadId, upload.object_key)),
+        };
+      }
     }
 
     const scanned = await uploadModel.setScanResult(uploadId, 'clean');
@@ -291,7 +295,7 @@ async function cleanupExpiredUploads() {
   while (true) {
     const expired = await uploadModel.listExpiredUploads();
     for (const upload of expired) {
-      await deleteObject(upload.object_key);
+      await r2Service.deleteObject(upload.object_key);
       await uploadModel.markObjectDeleted(upload.id);
       deletedCount += 1;
     }

@@ -1,3 +1,4 @@
+const { config } = require('../config');
 const uploadModel = require('../models/uploadModel');
 const uploadService = require('../services/uploadService');
 
@@ -70,7 +71,9 @@ async function completeUpload(req, res, next) {
     }
     return res.status(202).json({
       upload,
-      message: 'Upload passed the malware scan and is ready to use.',
+      message: config.clamav.enabled
+        ? 'Upload passed the malware scan and is ready to use.'
+        : 'Upload verified and ready to use (malware scanning is paused).',
     });
   } catch (error) {
     if (

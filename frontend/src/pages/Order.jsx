@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { NAIRA } from './common.jsx';
 import { Seg } from './components.jsx';
-import { apiRequest } from '../api.js';
+import { apiRequest, uploadPrivateDocument } from '../api.js';
 
 const DESTINATIONS = [
   'Angola Hall',
@@ -78,31 +78,12 @@ export function Order() {
     setSelectedQuote(null);
     setUploading(true);
     try {
-      if (file.size > 25 * 1024 * 1024) {
-        throw new Error('Document must be 25 MB or smaller.');
-      }
-      const result = await apiRequest('/uploads', {
-        method: 'POST',
-        body: JSON.stringify({
-          filename: file.name,
-          content_type: file.type,
-          byte_size: file.size,
-        }),
+      const id = await uploadPrivateDocument(file, {
+        tooLargeMessage: 'Document must be 25 MB or smaller.',
+        uploadFailedMessage: 'The document could not be uploaded.',
+        verificationFailedMessage: 'The document could not be verified.',
       });
-      const uploaded = await fetch(result.upload_url, {
-        method: 'PUT',
-        headers: { 'Content-Type': file.type },
-        body: file,
-      });
-      if (!uploaded.ok) throw new Error('The document could not be uploaded.');
-      const completed = await apiRequest(
-        `/uploads/${encodeURIComponent(result.upload.id)}/complete`,
-        { method: 'POST' },
-      );
-      if (completed.upload?.scan_status !== 'clean') {
-        throw new Error('The document did not pass the malware scan.');
-      }
-      setUploadId(result.upload.id);
+      setUploadId(id);
     } catch (requestError) {
       setUploadError(
         requestError instanceof Error
@@ -237,10 +218,10 @@ export function Order() {
                   />
                   <div className="pdf">FILE</div>
                   <div>
-                    <b>{uploading ? 'Uploading and scanning…' : uploadName || 'Choose a document'}</b>
+                    <b>{uploading ? 'Uploading and verifying…' : uploadName || 'Choose a document'}</b>
                     <div className="mute" style={{ fontSize: '14px' }}>
                       {uploadId
-                        ? 'Malware scan passed. This private upload expires after seven days.'
+                        ? 'Document ready. This private upload expires after seven days.'
                         : 'PDF, DOCX, JPEG or PNG; up to 25 MB.'}
                     </div>
                   </div>

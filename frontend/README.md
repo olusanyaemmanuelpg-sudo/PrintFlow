@@ -14,8 +14,9 @@ authenticator code.
 
 Applications, staff application review, server-calculated quotes, unpaid order
 creation, the shop dashboard, order history/tracking, and support reports use
-the backend API. Uploads require a reachable ClamAV `clamd` service; the API
-fails closed if the scanner is unavailable. Schedule the backend's
+the backend API. Uploads are validated for size and file type on completion;
+ClamAV malware scanning is paused by default (`MALWARE_SCAN_ENABLED=false`)
+and can be re-enabled in the backend environment. Schedule the backend's
 `npm run db:cleanup-uploads` at least daily.
 
 Payment/checkout, QR tickets, admin order/analytics views, and staff support
