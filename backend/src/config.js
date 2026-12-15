@@ -71,6 +71,12 @@ const config = Object.freeze({
     testSecretKey: process.env.NOVAC_TEST_SECRET_KEY,
   }),
   trustedProxyHops: Number(process.env.TRUST_PROXY_HOPS || 0),
+  demoLogin: Object.freeze({
+    enabled: parseBooleanEnv(process.env.ENABLE_DEMO_LOGIN, false) === true,
+    studentEmail: (process.env.DEMO_STUDENT_EMAIL || 'student.demo@student.oauife.edu.ng').trim().toLowerCase(),
+    shopEmail: (process.env.DEMO_SHOP_EMAIL || 'shop.demo@printflow.ng').trim().toLowerCase(),
+    riderEmail: (process.env.DEMO_RIDER_EMAIL || 'rider.demo@student.oauife.edu.ng').trim().toLowerCase(),
+  }),
   clamav: Object.freeze({
     enabled: parseBooleanEnv(process.env.MALWARE_SCAN_ENABLED, false),
     host: process.env.CLAMAV_HOST,

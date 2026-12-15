@@ -1,5 +1,7 @@
 const { Router } = require('express');
 const {
+  demoLogin,
+  getDemoAccounts,
   login,
   logout,
   refresh,
@@ -18,6 +20,8 @@ router.post('/register', register);
 router.post('/verify-phone', verifyPhone);
 router.post('/verify-phone/resend', resendPhoneVerification);
 router.post('/login', login);
+router.get('/demo-accounts', getDemoAccounts);
+router.post('/demo-login', demoLogin);
 router.post('/password/forgot', forgotPassword);
 router.post('/password/reset', resetPassword);
 router.post('/refresh', requireSameOrigin, refresh);

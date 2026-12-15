@@ -545,8 +545,93 @@ async function forgotPassword(req, res, next) {
   }
 }
 
+async function getDemoAccounts(req, res) {
+  if (!config.demoLogin?.enabled) {
+    return res.json({ enabled: false, accounts: [] });
+  }
+  return res.json({
+    enabled: true,
+    accounts: [
+      { role: 'student', label: 'Demo Student', email: config.demoLogin.studentEmail },
+      { role: 'shop_owner', label: 'Demo Print Shop', email: config.demoLogin.shopEmail },
+      { role: 'rider', label: 'Demo Rider', email: config.demoLogin.riderEmail },
+    ],
+  });
+}
+
+async function demoLogin(req, res, next) {
+  if (!config.demoLogin?.enabled) {
+    return res.status(404).json({
+      error: { code: 'DEMO_LOGIN_DISABLED', message: 'Demo login is disabled.' },
+    });
+  }
+  const roleMap = {
+    student: config.demoLogin.studentEmail,
+    shop_owner: config.demoLogin.shopEmail,
+    rider: config.demoLogin.riderEmail,
+  };
+  const email = roleMap[req.body?.role];
+  if (!email) {
+    return res.status(400).json({
+      error: { code: 'INVALID_DEMO_ROLE', message: 'Choose student, shop_owner, or rider.' },
+    });
+  }
+
+  try {
+    const user = await userModel.findCredentialsByEmail(email);
+    if (!user || !user.phone_verified_at || user.roles?.includes('staff')) {
+      return res.status(404).json({
+        error: {
+          code: 'DEMO_ACCOUNT_UNAVAILABLE',
+          message: 'Verified demo account is not provisioned yet.',
+        },
+      });
+    }
+
+    const sessionId = crypto.randomUUID();
+    const refreshToken = createOpaqueToken();
+    const expiresAt = new Date(Date.now() + SESSION_MILLISECONDS);
+    const client = await pool.connect();
+
+    try {
+      await client.query('BEGIN');
+      await authSessionModel.createWithRefreshToken(client, {
+        sessionId,
+        userId: user.id,
+        expiresAt,
+        userAgent: (req.get('user-agent') || '').slice(0, 500),
+        refreshTokenHash: hashToken(refreshToken),
+        mfaVerifiedAt: null,
+      });
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    setRefreshCookie(res, refreshToken);
+    return res.status(200).json({
+      token_type: 'Bearer',
+      access_token: issueAccessToken(user.id, sessionId, false),
+      expires_in: ACCESS_TOKEN_SECONDS,
+      user: {
+        id: user.id,
+        fullName: user.full_name,
+        email: user.email,
+        phone: user.phone,
+      },
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
 module.exports = {
+  demoLogin,
   forgotPassword,
+  getDemoAccounts,
   login,
   logout,
   refresh,

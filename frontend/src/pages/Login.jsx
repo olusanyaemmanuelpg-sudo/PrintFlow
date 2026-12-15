@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { apiRequest, setAccessToken } from '../api.js';
 
 export function Login({ next, onSignIn }) {
@@ -9,6 +9,23 @@ export function Login({ next, onSignIn }) {
   const [createEmail, setCreateEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
+  const [needsOtpSwitch, setNeedsOtpSwitch] = useState(false);
+  const [demoAccounts, setDemoAccounts] = useState([]);
+  const [demoBusyRole, setDemoBusyRole] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    apiRequest('/auth/demo-accounts', { auth: false })
+      .then((data) => {
+        if (active && data?.enabled && Array.isArray(data.accounts)) {
+          setDemoAccounts(data.accounts);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
   const names = {
     order: 'place your order',
     ticket: 'see your ticket',
@@ -22,6 +39,7 @@ export function Login({ next, onSignIn }) {
     event.preventDefault();
     setError('');
     setMessage('');
+    setNeedsOtpSwitch(false);
     setSubmitting(true);
     const formData = new FormData(event.currentTarget);
 
@@ -66,13 +84,43 @@ export function Login({ next, onSignIn }) {
         await onSignIn(result.user);
       }
     } catch (submitError) {
-      setError(
+      const msg =
         submitError instanceof Error
           ? submitError.message
-          : 'The request could not be completed. Please try again.',
-      );
+          : 'The request could not be completed. Please try again.';
+      setError(msg);
+      if (
+        submitError?.code === 'PHONE_NOT_VERIFIED' ||
+        /verify your phone|phone verification|not verified/i.test(msg)
+      ) {
+        setNeedsOtpSwitch(true);
+      }
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const loginAsDemo = async (account) => {
+    setError('');
+    setMessage('');
+    setNeedsOtpSwitch(false);
+    setDemoBusyRole(account.role);
+    try {
+      const result = await apiRequest('/auth/demo-login', {
+        method: 'POST',
+        auth: false,
+        body: JSON.stringify({ role: account.role }),
+      });
+      setAccessToken(result.access_token);
+      await onSignIn(result.user);
+    } catch (demoError) {
+      setError(
+        demoError instanceof Error
+          ? demoError.message
+          : 'Demo sign-in could not be completed.',
+      );
+    } finally {
+      setDemoBusyRole('');
     }
   };
 
@@ -143,9 +191,27 @@ export function Login({ next, onSignIn }) {
               {step === 'otp' && (
                 <>
                   <p className="mute" style={{ marginBottom: '12px' }}>
-                    Enter the six-digit code if one arrived at {phone}. If your
-                    account is already verified, return to sign in instead.
+                    {phone
+                      ? `Enter the six-digit code sent to ${phone}. If your account is already verified, return to sign in instead.`
+                      : 'Enter your Nigerian phone number and the six-digit OTP code.'}
                   </p>
+                  <label>
+                    Phone number
+                    <input
+                      name="otpPhone"
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]{11}"
+                      maxLength={11}
+                      placeholder="080…"
+                      title="Enter your 11-digit Nigerian phone number."
+                      value={phone}
+                      onChange={(event) =>
+                        setPhone(event.target.value.replace(/\D/g, '').slice(0, 11))
+                      }
+                      required
+                    />
+                  </label>
                   <input
                     className="cin"
                     inputMode="numeric"
@@ -291,7 +357,47 @@ export function Login({ next, onSignIn }) {
               )}
               {message && <p className="ok" role="status">{message}</p>}
               {error && <p className="er" role="alert">{error}</p>}
+              {needsOtpSwitch && step === 'in' && (
+                <button
+                  className="btn ghost w"
+                  type="button"
+                  style={{ marginBottom: '10px' }}
+                  onClick={() => {
+                    setStep('otp');
+                    setError('');
+                    setNeedsOtpSwitch(false);
+                  }}
+                >
+                  Verify phone with OTP
+                </button>
+              )}
             </form>
+            {step === 'in' && demoAccounts.length > 0 && (
+              <div className="card demo-box">
+                <h3>Demo sandbox accounts</h3>
+                <p className="mute" style={{ marginTop: 4, marginBottom: 12 }}>
+                  Sign in with one click using pre-verified test accounts for judges and walkthroughs.
+                </p>
+                <div className="demo-grid">
+                  {demoAccounts.map((account) => (
+                    <button
+                      key={account.role}
+                      type="button"
+                      className="btn ghost demo-btn"
+                      disabled={Boolean(demoBusyRole) || submitting}
+                      onClick={() => loginAsDemo(account)}
+                    >
+                      <b>
+                        {demoBusyRole === account.role
+                          ? 'Signing in…'
+                          : account.label}
+                      </b>
+                      <small className="mute">{account.email}</small>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
