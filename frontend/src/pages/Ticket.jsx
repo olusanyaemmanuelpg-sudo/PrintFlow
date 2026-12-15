@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { apiRequest } from '../api.js';
-import { NAIRA } from './common.jsx';
+import { formatKobo, formatShortDate } from '../banks.js';
 import { TrackingMap } from './TrackingMap.jsx';
 
 const label = (value) =>
@@ -16,12 +16,20 @@ function trackingDestination(destination) {
 
 export function Ticket({ orderId }) {
   const [latestOrderId, setLatestOrderId] = useState('');
-  const selectedOrderId = orderId || latestOrderId;
+  const [manualSelection, setManualSelection] = useState({
+    forPropOrderId: orderId,
+    id: '',
+  });
+  const activeOverride =
+    manualSelection.forPropOrderId === orderId ? manualSelection.id : '';
+  const selectedOrderId = activeOverride || orderId || latestOrderId;
+  const [orderHistory, setOrderHistory] = useState([]);
   const [order, setOrder] = useState(null);
   const [events, setEvents] = useState([]);
   const [tracking, setTracking] = useState(null);
   const [reports, setReports] = useState([]);
   const [error, setError] = useState('');
+  const [reportError, setReportError] = useState('');
   const [paymentError, setPaymentError] = useState('');
   const [paymentBusy, setPaymentBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -31,30 +39,29 @@ export function Ticket({ orderId }) {
 
   useEffect(() => {
     let active = true;
-    if (orderId) {
-      return () => {
-        active = false;
-      };
-    }
-
-    apiRequest('/orders?limit=1')
+    apiRequest('/orders?limit=50')
       .then(({ orders }) => {
         if (!active) return;
-        if (!orders?.length) {
+        const list = orders || [];
+        setOrderHistory(list);
+        if (orderId) return;
+        if (!list.length) {
           setError('No orders were found for this account.');
           setLoading(false);
           return;
         }
-        setLatestOrderId(orders[0].id);
+        setLatestOrderId(list[0].id);
       })
       .catch((requestError) => {
         if (!active) return;
-        setError(
-          requestError instanceof Error
-            ? requestError.message
-            : 'Could not find your latest order.',
-        );
-        setLoading(false);
+        if (!orderId) {
+          setError(
+            requestError instanceof Error
+              ? requestError.message
+              : 'Could not load your orders.',
+          );
+          setLoading(false);
+        }
       });
 
     return () => {
@@ -193,7 +200,7 @@ export function Ticket({ orderId }) {
     event.preventDefault();
     setReportBusy(true);
     setReportMessage('');
-    setError('');
+    setReportError('');
     const form = new FormData(event.currentTarget);
     try {
       await apiRequest(`/orders/${encodeURIComponent(selectedOrderId)}/reports`, {
@@ -208,7 +215,7 @@ export function Ticket({ orderId }) {
       const result = await apiRequest(`/orders/${encodeURIComponent(selectedOrderId)}/reports`);
       setReports(result.reports);
     } catch (requestError) {
-      setError(
+      setReportError(
         requestError instanceof Error
           ? requestError.message
           : 'Your report could not be submitted.',
@@ -275,7 +282,7 @@ export function Ticket({ orderId }) {
                     <div><dt>Shop</dt><dd>{order.shop_name}</dd></div>
                     <div><dt>Status</dt><dd>{label(order.status)}</dd></div>
                     <div><dt>Fulfilment</dt><dd>{delivery ? `Delivery to ${trackingDestination(order.destination)}` : 'Shop pickup'}</dd></div>
-                    <div><dt>Total</dt><dd>{NAIRA(Number(order.total_kobo) / 100)}</dd></div>
+                    <div><dt>Total</dt><dd>{formatKobo(order.total_kobo)}</dd></div>
                   </dl>
                   <div className="note">
                     {order.specs?.page_count} pages · {order.specs?.copies} copies · {order.specs?.paper_size} · {label(order.specs?.print_type)}
@@ -356,16 +363,20 @@ export function Ticket({ orderId }) {
               <div className="card">
                 <h3>Order progress</h3>
                 <ol className="tl">
-                  {events.map((event) => (
-                    <li className="cur" key={event.id}>
-                      <span className="d" />
-                      <div>
-                        <b>{label(event.new_status)}</b>
-                        <small>{new Date(event.created_at).toLocaleString()}</small>
-                        {event.reason && <small>{event.reason}</small>}
-                      </div>
-                    </li>
-                  ))}
+                  {events.map((event, idx) => {
+                    const isFinalOrder = ['delivered', 'collected', 'cancelled'].includes(order.status);
+                    const isCurrent = idx === events.length - 1 && !isFinalOrder;
+                    return (
+                      <li className={isCurrent ? 'cur' : 'done'} key={event.id}>
+                        <span className="d">{isCurrent ? '' : '✓'}</span>
+                        <div>
+                          <b>{label(event.new_status)}</b>
+                          <small>{new Date(event.created_at).toLocaleString()}</small>
+                          {event.reason && <small>{event.reason}</small>}
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ol>
                 {delivery && order.payment_status === 'paid' && (
                   <section aria-label="Delivery tracking">
@@ -393,7 +404,14 @@ export function Ticket({ orderId }) {
                 )}
                 <div className="row">
                   <a className="btn ghost" href="#order">New order</a>
-                  <button className="btn ghost" onClick={() => setReportOpen(true)}>
+                  <button
+                    className="btn ghost"
+                    type="button"
+                    onClick={() => {
+                      setReportError('');
+                      setReportOpen(true);
+                    }}
+                  >
                     Report a problem
                   </button>
                 </div>
@@ -403,6 +421,60 @@ export function Ticket({ orderId }) {
                     {reports.length} support {reports.length === 1 ? 'report' : 'reports'} submitted.
                   </div>
                 )}
+              </div>
+            </div>
+          )}
+          {orderHistory.length > 0 && (
+            <div className="card hist-card" style={{ marginTop: '24px' }}>
+              <div className="hist-head">
+                <div>
+                  <h3>Your previous orders</h3>
+                  <p className="mute" style={{ marginTop: 4 }}>
+                    Select any order to view its ticket, receipt status, and progress timeline.
+                  </p>
+                </div>
+                <span className="pill">{orderHistory.length} total</span>
+              </div>
+              <div className="hist-list">
+                {orderHistory.map((item) => {
+                  const activeItem = item.id === selectedOrderId;
+                  return (
+                    <div
+                      className={`hist-row${activeItem ? ' is-active' : ''}`}
+                      key={item.id}
+                    >
+                      <div className="min-w-0">
+                        <div className="hist-top">
+                          <b>{item.order_number}</b>
+                          <span className="pill">{label(item.status)}</span>
+                          <span className="pill">{label(item.payment_status)}</span>
+                        </div>
+                        <div className="mute">
+                          {item.shop_name || 'PrintFlow shop'}
+                          {' · '}
+                          {item.fulfillment_mode === 'delivery' ? 'Delivery' : 'Shop pickup'}
+                          {item.created_at ? ` · ${formatShortDate(item.created_at)}` : ''}
+                        </div>
+                      </div>
+                      <div className="hist-side">
+                        <b className="hist-amt">{formatKobo(item.total_kobo)}</b>
+                        <button
+                          type="button"
+                          className={`btn${activeItem ? '' : ' ghost'}`}
+                          disabled={activeItem}
+                          onClick={() => {
+                            setError('');
+                            setPaymentError('');
+                            setReportMessage('');
+                            setManualSelection({ forPropOrderId: orderId, id: item.id });
+                          }}
+                        >
+                          {activeItem ? 'Viewing' : 'Open ticket'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -434,7 +506,7 @@ export function Ticket({ orderId }) {
               What happened?
               <textarea name="message" minLength={5} maxLength={2000} required rows={5} />
             </label>
-            {error && <p className="er" role="alert">{error}</p>}
+            {reportError && <p className="er" role="alert">{reportError}</p>}
             <button className="btn w" disabled={reportBusy}>
               {reportBusy ? 'Sending…' : 'Submit report'}
             </button>

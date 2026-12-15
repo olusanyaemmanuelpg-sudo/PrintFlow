@@ -62,11 +62,27 @@ async function transitionOrder({ orderId, userId, nextStatus, reason }) {
       return { kind: 'payment_review_required' };
     }
     if (
-      ['accepted', 'printing'].includes(nextStatus) &&
+      nextStatus !== 'cancelled' &&
       order.payment_status !== 'paid'
     ) {
       await client.query('ROLLBACK');
       return { kind: 'payment_required' };
+    }
+    if (
+      nextStatus === 'handed_to_rider' &&
+      order.fulfillment_mode &&
+      order.fulfillment_mode !== 'delivery'
+    ) {
+      await client.query('ROLLBACK');
+      return { kind: 'invalid_transition', currentStatus: order.status };
+    }
+    if (
+      nextStatus === 'collected' &&
+      order.fulfillment_mode &&
+      order.fulfillment_mode !== 'pickup'
+    ) {
+      await client.query('ROLLBACK');
+      return { kind: 'invalid_transition', currentStatus: order.status };
     }
 
     await shopModel.updateOrderStatus(client, order.id, nextStatus);
@@ -77,6 +93,18 @@ async function transitionOrder({ orderId, userId, nextStatus, reason }) {
       userId,
       reason,
     });
+    if (
+      nextStatus === 'collected' &&
+      order.payment_status === 'paid' &&
+      order.subtotal_kobo &&
+      BigInt(order.subtotal_kobo) > 0n
+    ) {
+      await shopModel.creditOrderEarning(client, {
+        shopId: order.shop_id,
+        orderId: order.id,
+        amountKobo: order.subtotal_kobo,
+      });
+    }
     await client.query('COMMIT');
     return { kind: 'updated', order: { id: order.id, status: nextStatus } };
   } catch (error) {

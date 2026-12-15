@@ -357,6 +357,15 @@ async function getRiderEarnings(req, res, next) {
   }
 }
 
+async function getRiderCompletedDeliveries(req, res, next) {
+  try {
+    const deliveries = await riderModel.listCompletedDeliveries(req.authUser.id);
+    return res.json({ deliveries });
+  } catch (error) {
+    return next(error);
+  }
+}
+
 async function recordRiderPayout(req, res, next) {
   const rawAmount = req.body?.amount_kobo;
   const amountKobo =
@@ -422,6 +431,7 @@ module.exports = {
   completeDelivery,
   getActiveRiderJob,
   getMyActiveRiderJob,
+  getRiderCompletedDeliveries,
   getRiderEarnings,
   getRiderAvailability,
   listRiderOffers,

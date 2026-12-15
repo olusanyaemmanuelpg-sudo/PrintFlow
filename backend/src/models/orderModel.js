@@ -134,7 +134,9 @@ async function insertInitialStatusEvent(client, orderId, userId) {
 async function listOrdersForUser(userId, { limit, cursor }) {
   const result = await pool.query(
     `SELECT o.id, o.order_number, o.status, o.payment_status, o.total_kobo,
-            o.currency, o.fulfillment_mode, o.created_at, s.name AS shop_name
+            o.subtotal_kobo, o.delivery_fee_kobo, o.currency,
+            o.fulfillment_mode, o.destination, o.specs, o.created_at,
+            s.name AS shop_name
      FROM orders o
      JOIN shops s ON s.id = o.shop_id
      WHERE o.user_id = $1

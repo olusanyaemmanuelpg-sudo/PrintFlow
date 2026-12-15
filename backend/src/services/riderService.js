@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const { pool } = require('../database/pool');
 const riderModel = require('../models/riderModel');
+const shopModel = require('../models/shopModel');
 const { encryptDeliveryCode } = require('./deliveryCodeEncryption');
 const { verifyDeliveryTicketToken } = require('./deliveryTicket');
 
@@ -238,7 +239,19 @@ async function completeDelivery(jobId, riderId, code) {
         job.rider_payout_kobo,
       );
     }
+    if (job.shop_id && job.subtotal_kobo && BigInt(job.subtotal_kobo) > 0n) {
+      await shopModel.creditOrderEarning(client, {
+        shopId: job.shop_id,
+        orderId: job.order_id,
+        amountKobo: job.subtotal_kobo,
+      });
+    }
     await riderModel.completeJob(client, jobId);
+    await riderModel.markOrderDelivered(client, {
+      orderId: job.order_id,
+      previousStatus: job.order_status,
+      riderId,
+    });
     await client.query('COMMIT');
     return { kind: 'completed' };
   } catch (error) {

@@ -333,6 +333,12 @@ test(
           'DELETE FROM rider_ledger_entries WHERE rider_user_id = ANY($1::uuid[])',
           [allUserIds],
         );
+        await cleanup.query('DELETE FROM shop_ledger_entries WHERE shop_id = $1', [
+          ids.shop,
+        ]);
+        await cleanup.query('DELETE FROM order_status_events WHERE order_id = ANY($1::uuid[])', [
+          ids.orders,
+        ]);
         await cleanup.query('DELETE FROM delivery_jobs WHERE id = ANY($1::uuid[])', [
           ids.jobs,
         ]);

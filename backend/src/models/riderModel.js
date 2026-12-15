@@ -2,7 +2,8 @@ const { pool } = require('../database/pool');
 
 async function listOffers(riderId) {
   const result = await pool.query(
-    `SELECT j.id, j.order_id, j.status, j.pickup_address,
+    `SELECT j.id, j.order_id, o.order_number, o.status AS order_status,
+            j.status, j.pickup_address,
             j.rider_payout_kobo, j.destination, j.created_at
      FROM delivery_jobs j
      JOIN orders o ON o.id = j.order_id
@@ -21,7 +22,8 @@ async function listOffers(riderId) {
 
 async function getActiveJob(jobId, riderId) {
   const result = await pool.query(
-    `SELECT j.id, j.order_id, j.status, j.pickup_address, j.destination,
+    `SELECT j.id, j.order_id, o.order_number, o.status AS order_status,
+            j.status, j.pickup_address, j.destination,
             j.rider_payout_kobo, j.claimed_at, j.picked_up_at,
             j.ticket_validated_at,
             j.location_sharing_consent_at IS NOT NULL AS sharing
@@ -38,7 +40,8 @@ async function getActiveJob(jobId, riderId) {
 
 async function getActiveJobForRider(riderId) {
   const result = await pool.query(
-    `SELECT j.id, j.order_id, j.status, j.pickup_address, j.destination,
+    `SELECT j.id, j.order_id, o.order_number, o.status AS order_status,
+            j.status, j.pickup_address, j.destination,
             j.rider_payout_kobo, j.claimed_at, j.picked_up_at,
             j.ticket_validated_at,
             j.location_sharing_consent_at IS NOT NULL AS sharing
@@ -152,14 +155,61 @@ async function isJobAssigned(jobId, riderId) {
 }
 
 async function markJobPickedUp(jobId) {
-  const result = await pool.query(
-    `UPDATE delivery_jobs
-     SET status = 'picked_up', picked_up_at = now(), version = version + 1
-     WHERE id = $1 AND status = 'claimed'
-     RETURNING id, status, picked_up_at`,
-    [jobId],
-  );
-  return result.rows[0] || null;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await client.query(
+      `UPDATE delivery_jobs
+       SET status = 'picked_up', picked_up_at = now(), version = version + 1
+       WHERE id = $1 AND status = 'claimed'
+       RETURNING id, order_id, rider_user_id, status, picked_up_at`,
+      [jobId],
+    );
+    const job = result.rows[0] || null;
+    if (!job) {
+      await client.query('ROLLBACK');
+      return null;
+    }
+
+    const orderResult = await client.query(
+      `SELECT id, status
+       FROM orders
+       WHERE id = $1
+       FOR UPDATE`,
+      [job.order_id],
+    );
+    const order = orderResult.rows[0];
+    if (
+      order &&
+      ['paid', 'accepted', 'printing', 'ready'].includes(order.status)
+    ) {
+      await client.query(
+        `UPDATE orders
+         SET status = 'handed_to_rider', version = version + 1, updated_at = now()
+         WHERE id = $1`,
+        [order.id],
+      );
+      await client.query(
+        `INSERT INTO order_status_events (
+           order_id, previous_status, new_status, actor_user_id, reason
+         )
+         VALUES ($1, $2, 'handed_to_rider', $3, 'Picked up by campus rider')`,
+        [order.id, order.status, job.rider_user_id],
+      );
+    }
+
+    await client.query('COMMIT');
+    return {
+      id: job.id,
+      status: job.status,
+      picked_up_at: job.picked_up_at,
+    };
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 async function findLocationJobForUpdate(client, jobId, riderId) {
@@ -228,7 +278,8 @@ async function findActiveJobForUpdate(client, jobId, riderId) {
   const result = await client.query(
     `SELECT j.delivery_code_hash, j.delivery_code_expires_at,
             j.failed_attempt_count, j.status, j.rider_payout_kobo,
-            j.ticket_validated_at, o.payment_status
+            j.ticket_validated_at, o.id AS order_id, o.shop_id,
+            o.subtotal_kobo, o.status AS order_status, o.payment_status
      FROM delivery_jobs j
      JOIN orders o ON o.id = j.order_id
      WHERE j.id = $1 AND j.rider_user_id = $2
@@ -288,6 +339,25 @@ async function completeJob(client, jobId) {
   await client.query('DELETE FROM delivery_locations WHERE job_id = $1', [
     jobId,
   ]);
+}
+
+async function markOrderDelivered(client, { orderId, previousStatus, riderId }) {
+  if (!orderId || ['delivered', 'collected', 'cancelled'].includes(previousStatus)) {
+    return;
+  }
+  await client.query(
+    `UPDATE orders
+     SET status = 'delivered', version = version + 1, updated_at = now()
+     WHERE id = $1`,
+    [orderId],
+  );
+  await client.query(
+    `INSERT INTO order_status_events (
+       order_id, previous_status, new_status, actor_user_id, reason
+     )
+     VALUES ($1, $2, 'delivered', $3, 'Delivered and verified with student code')`,
+    [orderId, previousStatus, riderId],
+  );
 }
 
 async function ensureLedgerAccount(client, riderId) {
@@ -363,27 +433,41 @@ async function addPayout(client, { riderId, staffId, amountKobo, reference }) {
 
 async function getEarnings(riderId) {
   const result = await pool.query(
-    `SELECT COALESCE(a.balance_kobo, 0)::text AS balance_kobo,
-            COALESCE(SUM(e.amount_kobo) FILTER (WHERE e.entry_type = 'earning'), 0)::text
-              AS earned_kobo,
-            COALESCE(SUM(e.amount_kobo) FILTER (WHERE e.entry_type = 'payout'), 0)::text
-              AS paid_kobo,
+    `SELECT COALESCE(
+              (SELECT balance_kobo FROM rider_ledger_accounts WHERE rider_user_id = $1),
+              0
+            )::text AS balance_kobo,
+            COALESCE(
+              (SELECT SUM(amount_kobo) FROM rider_ledger_entries
+               WHERE rider_user_id = $1 AND entry_type = 'earning'),
+              0
+            )::text AS earned_kobo,
+            COALESCE(
+              (SELECT SUM(amount_kobo) FROM rider_ledger_entries
+               WHERE rider_user_id = $1 AND entry_type = 'payout'),
+              0
+            )::text AS paid_kobo,
             (
               SELECT COUNT(*)::integer FROM delivery_jobs j
-              WHERE j.rider_user_id = a.rider_user_id AND j.status = 'completed'
-            ) AS completed_jobs
-     FROM rider_ledger_accounts a
-     LEFT JOIN rider_ledger_entries e ON e.rider_user_id = a.rider_user_id
-     WHERE a.rider_user_id = $1
-     GROUP BY a.rider_user_id`,
+              WHERE j.rider_user_id = $1 AND j.status = 'completed'
+            ) AS completed_jobs`,
     [riderId],
   );
-  return result.rows[0] || {
-    balance_kobo: '0',
-    earned_kobo: '0',
-    paid_kobo: '0',
-    completed_jobs: 0,
-  };
+  return result.rows[0];
+}
+
+async function listCompletedDeliveries(riderId) {
+  const result = await pool.query(
+    `SELECT j.id, j.order_id, o.order_number, j.pickup_address,
+            j.destination, j.rider_payout_kobo, j.completed_at
+     FROM delivery_jobs j
+     JOIN orders o ON o.id = j.order_id
+     WHERE j.rider_user_id = $1 AND j.status = 'completed'
+     ORDER BY j.completed_at DESC NULLS LAST, j.created_at DESC
+     LIMIT 50`,
+    [riderId],
+  );
+  return result.rows;
 }
 
 async function cleanupExpiredLocations() {
@@ -416,9 +500,11 @@ module.exports = {
   insertLocation,
   isJobAssigned,
   isRider,
+  listCompletedDeliveries,
   listOffers,
   markDeliveryTicketValidated,
   markJobPickedUp,
+  markOrderDelivered,
   setAvailability,
   setLocationConsent,
 };

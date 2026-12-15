@@ -101,8 +101,9 @@ async function setAvailability(shopId, status) {
 
 async function listOrders(shopId) {
   const result = await pool.query(
-    `SELECT id, order_number, user_id, upload_id, status, payment_status, total_kobo,
-            currency, fulfillment_mode, created_at, updated_at
+    `SELECT id, order_number, user_id, upload_id, status, payment_status,
+            subtotal_kobo, delivery_fee_kobo, total_kobo, currency,
+            fulfillment_mode, destination, specs, created_at, updated_at
      FROM orders
      WHERE shop_id = $1
      ORDER BY created_at DESC
@@ -118,7 +119,23 @@ async function getDashboard(shopId) {
        COUNT(*)::integer AS order_count,
        COUNT(*) FILTER (WHERE status IN ('placed','paid','accepted','printing','ready','handed_to_rider'))::integer AS active_orders,
        COUNT(*) FILTER (WHERE status IN ('delivered','collected'))::integer AS completed_orders,
-       COALESCE(SUM(total_kobo) FILTER (WHERE payment_status = 'paid'), 0)::bigint AS paid_revenue_kobo
+       COALESCE(SUM(subtotal_kobo) FILTER (WHERE payment_status = 'paid'), 0)::bigint AS paid_revenue_kobo,
+       COALESCE(
+         SUM(subtotal_kobo) FILTER (
+           WHERE payment_status = 'paid'
+             AND status NOT IN ('delivered', 'collected', 'cancelled')
+         ),
+         0
+       )::bigint AS pending_balance_kobo,
+       COALESCE(
+         (SELECT balance_kobo FROM shop_ledger_accounts WHERE shop_id = $1),
+         0
+       )::bigint AS available_balance_kobo,
+       COALESCE(
+         (SELECT SUM(amount_kobo) FROM shop_ledger_entries
+          WHERE shop_id = $1 AND entry_type = 'withdrawal'),
+         0
+       )::bigint AS withdrawn_kobo
      FROM orders
      WHERE shop_id = $1`,
     [shopId],
@@ -128,7 +145,8 @@ async function getDashboard(shopId) {
 
 async function findManagedOrderForUpdate(client, orderId, userId) {
   const result = await client.query(
-    `SELECT o.id, o.status, o.shop_id, o.payment_status
+    `SELECT o.id, o.status, o.shop_id, o.payment_status,
+            o.fulfillment_mode, o.subtotal_kobo
      FROM orders o
      JOIN shops s ON s.id = o.shop_id
      LEFT JOIN shop_members sm
@@ -139,6 +157,35 @@ async function findManagedOrderForUpdate(client, orderId, userId) {
     [orderId, userId],
   );
   return result.rows[0] || null;
+}
+
+async function creditOrderEarning(client, { shopId, orderId, amountKobo }) {
+  if (BigInt(amountKobo) <= 0n) return false;
+  await client.query(
+    `INSERT INTO shop_ledger_accounts (shop_id)
+     VALUES ($1) ON CONFLICT (shop_id) DO NOTHING`,
+    [shopId],
+  );
+  await client.query(
+    'SELECT balance_kobo FROM shop_ledger_accounts WHERE shop_id = $1 FOR UPDATE',
+    [shopId],
+  );
+  const inserted = await client.query(
+    `INSERT INTO shop_ledger_entries (shop_id, entry_type, amount_kobo, order_id)
+     VALUES ($1, 'earning', $2, $3)
+     ON CONFLICT DO NOTHING
+     RETURNING id`,
+    [shopId, amountKobo, orderId],
+  );
+  if (!inserted.rowCount) return false;
+
+  await client.query(
+    `UPDATE shop_ledger_accounts
+     SET balance_kobo = balance_kobo + $2, updated_at = now()
+     WHERE shop_id = $1`,
+    [shopId, amountKobo],
+  );
+  return true;
 }
 
 async function updateOrderStatus(client, orderId, status) {
@@ -162,6 +209,7 @@ async function insertOrderStatusEvent(
 
 module.exports = {
   canManageShop,
+  creditOrderEarning,
   findApprovedShop,
   findLatestPrices,
   findManagedOrderForUpdate,
