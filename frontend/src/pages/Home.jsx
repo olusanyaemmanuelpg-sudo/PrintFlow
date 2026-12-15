@@ -140,7 +140,7 @@ export function Home() {
           </div>
           <p className="mute" style={{ margin: '14px 0 56px' }}>
             PrintFlow doesn’t run riders itself. Each shop chooses who delivers,
-            and every handover needs a 4-digit code.
+            and every handover needs a 6-digit code.
           </p>
           <div className="band">
             <div>

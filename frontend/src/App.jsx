@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Component, useEffect, useState } from 'react';
 import { Brand } from './pages/components.jsx';
 import Home from './pages/Home.jsx';
 import Order from './pages/Order.jsx';
@@ -16,6 +16,63 @@ import {
   refreshAccessToken,
   setAccessToken,
 } from './api.js';
+
+const PROTECTED_ROUTES = [
+  'order',
+  'ticket',
+  'account',
+  'rider',
+  'vendor',
+  'apply-rider',
+  'apply-shop',
+];
+
+class PageErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <section className="view on">
+          <div className="pg">
+            <div className="wrap">
+              <div className="card">
+                <h3>Something went wrong</h3>
+                <p className="mute" style={{ marginTop: 6, marginBottom: 14 }}>
+                  This page hit an unexpected display error. Reload or go back home.
+                </p>
+                <div className="row">
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => window.location.reload()}
+                  >
+                    Reload page
+                  </button>
+                  <a
+                    className="btn ghost"
+                    href="#home"
+                    onClick={() => this.setState({ hasError: false })}
+                  >
+                    Go home
+                  </a>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 const routeFromHash = () => {
   const [hashRoute, query = ''] = (location.hash || '#home')
@@ -80,16 +137,7 @@ function App() {
         setRoute(v === 'ticket' && orderId ? `ticket:${orderId}` : v);
         return;
       }
-      const protectedRoutes = [
-        'order',
-        'ticket',
-        'account',
-        'rider',
-        'vendor',
-        'apply-rider',
-        'apply-shop',
-      ];
-      if (protectedRoutes.includes(v) && !user) {
+      if (PROTECTED_ROUTES.includes(v) && !user) {
         setNext(
           v === 'ticket' && orderId
             ? `ticket?orderId=${encodeURIComponent(orderId)}`
@@ -121,6 +169,9 @@ function App() {
         ].includes(v)
       )
         v = 'home';
+      if (v === 'ticket' && orderId) {
+        v = `ticket:${orderId}`;
+      }
       setRoute(v);
       window.scrollTo(0, 0);
     };
@@ -135,9 +186,20 @@ function App() {
       rider: result.user.roles.includes('rider') ? 'approved' : 'none',
       shop: result.user.roles.includes('shop_owner') ? 'approved' : 'none',
     });
-    const target = next || 'home';
+    const defaultTarget = result.user.roles.includes('shop_owner')
+      ? 'vendor'
+      : result.user.roles.includes('rider')
+        ? 'rider'
+        : 'home';
+    const target = next || defaultTarget;
     setNext('');
-    setRoute(target.split('?')[0]);
+    if (target.startsWith('ticket?')) {
+      const q = new URLSearchParams(target.split('?')[1] || '');
+      const nextOrderId = q.get('orderId');
+      setRoute(nextOrderId ? `ticket:${nextOrderId}` : 'ticket');
+    } else {
+      setRoute(target);
+    }
     location.hash = target;
   };
   const signOutStaff = async () => {
@@ -164,6 +226,8 @@ function App() {
   ];
   const currentRoute = route.startsWith('ticket:') ? 'ticket' : route;
   const ticketOrderId = route.startsWith('ticket:') ? route.slice(7) : '';
+  const waitingForSession =
+    !authReady && (PROTECTED_ROUTES.includes(currentRoute) || currentRoute === 'admin');
   return (
     <>
       <header className="top">
@@ -211,40 +275,56 @@ function App() {
         </div>
       </header>
       <main>
-        {route === 'home' && <Home />}
-        {route === 'order' && <Order />}
-        {currentRoute === 'ticket' && (
-          <Ticket key={ticketOrderId} orderId={ticketOrderId} />
-        )}
-        {route === 'vendor' && <Vendor />}{' '}
-        {route === 'rider' && <Rider userName={user?.fullName?.split(' ')[0]} />}{' '}
-        {route === 'login' && <Login next={next} onSignIn={signIn} />}{' '}
-        {route === 'forgot-password' && <ForgotPassword />}
-        {route === 'reset-password' && <ResetPassword />}
-        {route === 'account' && user && (
-          <Account user={user} roles={roles} onSignOut={signOut} />
-        )}{' '}
-        {(route === 'apply-rider' || route === 'apply-shop') && (
-          <Apply
-            kind={route === 'apply-rider' ? 'rider' : 'shop'}
-            roleStatus={roles[route === 'apply-rider' ? 'rider' : 'shop']}
-          />
-        )}{' '}
-        {route === 'staff' && (
-          <StaffLogin
-            onSignedIn={(staffUser) => {
-              setAccessToken(staffUser.accessToken);
-              setStaff(staffUser);
-              location.hash = 'admin';
-            }}
-          />
-        )}{' '}
-        {route === 'admin' && staff && (
-          <Admin
-            staff={staff}
-            onSignOut={signOutStaff}
-          />
-        )}
+        <PageErrorBoundary key={route}>
+          {waitingForSession ? (
+            <section className="view on">
+              <div className="pg">
+                <div className="wrap">
+                  <div className="card empty">Restoring your session…</div>
+                </div>
+              </div>
+            </section>
+          ) : (
+            <>
+              {route === 'home' && <Home />}
+              {route === 'order' && user && <Order />}
+              {currentRoute === 'ticket' && user && (
+                <Ticket key={ticketOrderId} orderId={ticketOrderId} />
+              )}
+              {route === 'vendor' && user && <Vendor />}
+              {route === 'rider' && user && (
+                <Rider userName={user?.fullName?.split(' ')[0]} />
+              )}
+              {route === 'login' && <Login next={next} onSignIn={signIn} />}
+              {route === 'forgot-password' && <ForgotPassword />}
+              {route === 'reset-password' && <ResetPassword />}
+              {route === 'account' && user && (
+                <Account user={user} roles={roles} onSignOut={signOut} />
+              )}
+              {(route === 'apply-rider' || route === 'apply-shop') && user && (
+                <Apply
+                  kind={route === 'apply-rider' ? 'rider' : 'shop'}
+                  roleStatus={roles[route === 'apply-rider' ? 'rider' : 'shop']}
+                />
+              )}
+              {route === 'staff' && (
+                <StaffLogin
+                  onSignedIn={(staffUser) => {
+                    setAccessToken(staffUser.accessToken);
+                    setStaff(staffUser);
+                    location.hash = 'admin';
+                  }}
+                />
+              )}
+              {route === 'admin' && staff && (
+                <Admin
+                  staff={staff}
+                  onSignOut={signOutStaff}
+                />
+              )}
+            </>
+          )}
+        </PageErrorBoundary>
       </main>
     </>
   );

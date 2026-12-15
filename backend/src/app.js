@@ -52,10 +52,20 @@ app.use(
 );
 app.use(express.json({ limit: '16kb' }));
 app.use(
+  '/api/v1/auth/refresh',
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 120,
+    standardHeaders: true,
+    legacyHeaders: false,
+  }),
+);
+app.use(
   '/api/v1/auth',
   rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 20,
+    skip: (req) => req.path === '/refresh' || req.path === '/demo-accounts',
     standardHeaders: true,
     legacyHeaders: false,
   }),

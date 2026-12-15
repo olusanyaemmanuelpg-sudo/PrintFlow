@@ -52,6 +52,17 @@ export function StaffLogin({ onSignedIn }) {
       }
 
       setAccessToken(result.access_token);
+      try {
+        await apiRequest('/admin/staff/me');
+      } catch (staffError) {
+        await apiRequest('/auth/logout', { method: 'POST' }).catch(() => {});
+        setAccessToken(null);
+        throw new Error(
+          staffError instanceof Error && staffError.message
+            ? staffError.message
+            : 'Staff admin access is required for this page.',
+        );
+      }
       onSignedIn({
         name: result.user.fullName,
         email: result.user.email,
