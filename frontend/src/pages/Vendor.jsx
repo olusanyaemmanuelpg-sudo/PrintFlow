@@ -58,27 +58,38 @@ export function Vendor() {
       setWithdrawals([]);
       return;
     }
-    const [orderResult, priceResult, dashboardResult, withdrawalResult] = await Promise.all([
+    setShop(approvedShop);
+    setAvailability(approvedShop.availability_status);
+    const [orderRes, priceRes, dashboardRes, withdrawalRes] = await Promise.allSettled([
       apiRequest(`/shops/${encodeURIComponent(approvedShop.id)}/orders`),
       apiRequest(`/shops/${encodeURIComponent(approvedShop.id)}/prices`),
       apiRequest(`/shops/${encodeURIComponent(approvedShop.id)}/dashboard`),
       apiRequest(`/shops/${encodeURIComponent(approvedShop.id)}/withdrawals`),
     ]);
-    setShop(approvedShop);
-    setOrders(orderResult.orders || []);
-    setDashboard(dashboardResult.dashboard || null);
-    setWithdrawals(withdrawalResult.withdrawals || []);
-    setAvailability(approvedShop.availability_status);
+    if (orderRes.status === 'fulfilled') setOrders(orderRes.value.orders || []);
+    if (dashboardRes.status === 'fulfilled') setDashboard(dashboardRes.value.dashboard || null);
+    if (withdrawalRes.status === 'fulfilled') setWithdrawals(withdrawalRes.value.withdrawals || []);
+    const priceData = priceRes.status === 'fulfilled' ? priceRes.value.prices : null;
     setPrices(
       Object.fromEntries(
         PRICE_FIELDS.map(([key]) => [
           key,
-          priceResult.prices
-            ? (Number(priceResult.prices[key]) / 100).toFixed(2)
-            : '0.00',
+          priceData ? (Number(priceData[key]) / 100).toFixed(2) : '0.00',
         ]),
       ),
     );
+    const failed = [orderRes, priceRes, dashboardRes, withdrawalRes].find(
+      (r) => r.status === 'rejected',
+    );
+    if (failed) {
+      setError(
+        failed.reason instanceof Error
+          ? failed.reason.message
+          : 'Some shop data could not be loaded.',
+      );
+    } else {
+      setError('');
+    }
   }, []);
 
   useEffect(() => {
@@ -191,7 +202,30 @@ export function Vendor() {
   if (!shop) {
     return (
       <section className="view on">
-        <div className="pg"><div className="wrap"><div className="card empty">No approved shop is linked to this account yet.</div></div></div>
+        <div className="pg">
+          <div className="wrap">
+            {error ? (
+              <div className="card">
+                <p className="er" role="alert">{error}</p>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => {
+                    setError('');
+                    setLoading(true);
+                    loadShopData()
+                      .catch((e) => setError(e instanceof Error ? e.message : 'Could not load shop data.'))
+                      .finally(() => setLoading(false));
+                  }}
+                >
+                  Retry
+                </button>
+              </div>
+            ) : (
+              <div className="card empty">No approved shop is linked to this account yet.</div>
+            )}
+          </div>
+        </div>
       </section>
     );
   }
