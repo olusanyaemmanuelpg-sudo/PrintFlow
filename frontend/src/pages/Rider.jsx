@@ -1,7 +1,9 @@
 import QrScanner from 'qr-scanner';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiRequest } from '../api.js';
+import { formatKobo, formatShortDate } from '../banks.js';
 import { NAIRA } from './common.jsx';
+import { WithdrawalSection } from './Withdrawals.jsx';
 
 const destinationLabel = (destination) => {
   if (typeof destination === 'string') return destination;
@@ -16,12 +18,16 @@ const destinationLabel = (destination) => {
   );
 };
 
-const asOffer = (offer) => ({
-  id: offer.id,
-  shop: offer.pickup_address || 'Pickup location',
-  to: destinationLabel(offer.destination),
-  fee: Number(offer.rider_payout_kobo) / 100,
-});
+const asOffer = (offer) => {
+  const feeKobo = Number(offer.rider_payout_kobo);
+  return {
+    id: offer.id,
+    orderNumber: offer.order_number || '',
+    shop: offer.pickup_address || 'Pickup location',
+    to: destinationLabel(offer.destination),
+    fee: Number.isFinite(feeKobo) ? feeKobo / 100 : 0,
+  };
+};
 
 function DeliveryTicketScanner({ onScan }) {
   const videoRef = useRef(null);
@@ -95,8 +101,12 @@ export function Rider({ userName }) {
   const [online, setOnline] = useState(false);
   const [job, setJob] = useState(null);
   const [offers, setOffers] = useState([]);
-  const [earned, setEarned] = useState(0);
+  const [availableKobo, setAvailableKobo] = useState(0);
+  const [earnedKobo, setEarnedKobo] = useState(0);
+  const [paidKobo, setPaidKobo] = useState(0);
   const [deliveries, setDeliveries] = useState(0);
+  const [completedDeliveries, setCompletedDeliveries] = useState([]);
+  const [withdrawals, setWithdrawals] = useState([]);
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -108,15 +118,29 @@ export function Rider({ userName }) {
   const jobStatus = job?.status;
 
   const loadRiderData = useCallback(async () => {
-    const [offerResult, earningsResult, availabilityResult, activeJobResult] = await Promise.all([
+    const [
+      offerResult,
+      earningsResult,
+      availabilityResult,
+      activeJobResult,
+      deliveriesResult,
+      withdrawalsResult,
+    ] = await Promise.all([
       apiRequest('/rider/offers'),
       apiRequest('/riders/me/earnings'),
       apiRequest('/riders/me/availability'),
       apiRequest('/riders/me/active-job'),
+      apiRequest('/riders/me/deliveries'),
+      apiRequest('/riders/me/withdrawals'),
     ]);
-    setOffers(offerResult.offers.map(asOffer));
-    setEarned(Number(earningsResult.earnings.earnings_kobo) / 100);
-    setDeliveries(Number(earningsResult.earnings.completed_jobs));
+    const earnings = earningsResult?.earnings || {};
+    setOffers((offerResult.offers || []).map(asOffer));
+    setAvailableKobo(Number(earnings.balance_kobo) || 0);
+    setEarnedKobo(Number(earnings.earned_kobo) || 0);
+    setPaidKobo(Number(earnings.paid_kobo) || 0);
+    setDeliveries(Number(earnings.completed_jobs) || 0);
+    setCompletedDeliveries(deliveriesResult.deliveries || []);
+    setWithdrawals(withdrawalsResult.withdrawals || []);
     setOnline(availabilityResult.availability === 'online');
     const activeJob = activeJobResult.delivery_job;
     setLocationStatus(
@@ -386,8 +410,16 @@ export function Rider({ userName }) {
             </div>
             <div className="rst">
               <div className="card">
+                <span className="mute">Available balance</span>
+                <b>{formatKobo(availableKobo)}</b>
+              </div>
+              <div className="card">
                 <span className="mute">Total earned</span>
-                <b>{NAIRA(earned)}</b>
+                <b>{formatKobo(earnedKobo)}</b>
+              </div>
+              <div className="card">
+                <span className="mute">Withdrawn</span>
+                <b>{formatKobo(paidKobo)}</b>
               </div>
               <div className="card">
                 <span className="mute">Completed deliveries</span>
@@ -403,7 +435,7 @@ export function Rider({ userName }) {
             {job ? (
               <div className="card job">
                 <div className="jh">
-                  <b>Delivery {job.id.slice(0, 8)}</b>
+                  <b>{job.orderNumber || `Delivery ${job.id.slice(0, 8)}`}</b>
                   <span className="tag">You earn {NAIRA(job.fee)}</span>
                 </div>
                 <ol className="tl" style={{ marginTop: '14px' }}>
@@ -541,6 +573,43 @@ export function Rider({ userName }) {
               ) : (
                 <div className="card empty">
                   No requests right now. We’ll alert you when one comes in.
+                </div>
+              )}
+            </div>
+
+            <WithdrawalSection
+              title="Withdraw delivery earnings"
+              subtitle="Send your available balance to a Nigerian bank account."
+              availableKobo={availableKobo}
+              withdrawnKobo={paidKobo}
+              withdrawals={withdrawals}
+              endpoint="/riders/me/withdrawals"
+              onSuccess={loadRiderData}
+            />
+
+            <div className="card hist-card">
+              <h3>Completed deliveries</h3>
+              {completedDeliveries.length === 0 ? (
+                <p className="mute" style={{ marginTop: 8 }}>
+                  Completed deliveries will appear here with their payout amounts.
+                </p>
+              ) : (
+                <div className="hist-list">
+                  {completedDeliveries.map((item) => (
+                    <div className="hist-row" key={item.id}>
+                      <div className="min-w-0">
+                        <div className="hist-top">
+                          <b>{item.order_number || `Delivery ${item.id.slice(0, 8)}`}</b>
+                          <span className="pill">Delivered</span>
+                        </div>
+                        <div className="mute">
+                          {item.pickup_address || 'Print shop'} → {destinationLabel(item.destination)}
+                          {item.completed_at ? ` · ${formatShortDate(item.completed_at)}` : ''}
+                        </div>
+                      </div>
+                      <b className="hist-amt">{formatKobo(item.rider_payout_kobo)}</b>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>

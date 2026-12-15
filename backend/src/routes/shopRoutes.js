@@ -10,6 +10,10 @@ const {
   getShopDashboard,
   transitionShopOrder,
 } = require('../controllers/shopController');
+const {
+  createShopWithdrawal,
+  listShopWithdrawals,
+} = require('../controllers/withdrawalController');
 const { authenticate } = require('../middleware/authenticate');
 const {
   requireShopOwner,
@@ -31,6 +35,9 @@ router.patch('/shops/:shopId/availability', authenticate, requireShopOwner, upda
 router.get('/shops/:shopId/orders', authenticate, requireShopOwner, listShopOrders);
 
 router.get('/shops/:shopId/dashboard', authenticate, requireShopOwner, getShopDashboard);
+
+router.get('/shops/:shopId/withdrawals', authenticate, requireShopOwner, listShopWithdrawals);
+router.post('/shops/:shopId/withdrawals', authenticate, requireShopOwner, createShopWithdrawal);
 
 router.post('/orders/:orderId/transitions', authenticate, transitionShopOrder);
 

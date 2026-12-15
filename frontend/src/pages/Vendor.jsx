@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiRequest } from '../api.js';
-import { NAIRA } from './common.jsx';
+import { formatKobo, formatShortDate } from '../banks.js';
+import { WithdrawalSection } from './Withdrawals.jsx';
 
 const PRICE_FIELDS = [
   ['black_white_per_page_kobo', 'Black & white / page'],
@@ -9,17 +10,20 @@ const PRICE_FIELDS = [
   ['hardcover_per_copy_kobo', 'Hardcover / copy'],
 ];
 
-const NEXT_TRANSITION = {
-  paid: 'accepted',
-  accepted: 'printing',
-  printing: 'ready',
-};
+function getNextOrderAction(order) {
+  if (order.payment_status !== 'paid') return null;
+  if (order.status === 'paid') return { status: 'accepted', label: 'Accept order' };
+  if (order.status === 'accepted') return { status: 'printing', label: 'Start printing' };
+  if (order.status === 'printing') return { status: 'ready', label: 'Mark as ready' };
+  if (order.status === 'ready') {
+    return order.fulfillment_mode === 'delivery'
+      ? { status: 'handed_to_rider', label: 'Handed to rider' }
+      : { status: 'collected', label: 'Mark as collected' };
+  }
+  return null;
+}
 
-const NEXT_LABEL = {
-  paid: 'Accept order',
-  accepted: 'Start printing',
-  printing: 'Mark as ready',
-};
+const PAST_STATUSES = new Set(['delivered', 'collected', 'cancelled']);
 
 function orderColumn(status) {
   if (['placed', 'paid'].includes(status)) return 0;
@@ -32,6 +36,7 @@ export function Vendor() {
   const [shop, setShop] = useState(null);
   const [orders, setOrders] = useState([]);
   const [dashboard, setDashboard] = useState(null);
+  const [withdrawals, setWithdrawals] = useState([]);
   const [prices, setPrices] = useState(null);
   const [availability, setAvailability] = useState('offline');
   const [loading, setLoading] = useState(true);
@@ -49,16 +54,20 @@ export function Vendor() {
     if (!approvedShop) {
       setShop(null);
       setOrders([]);
+      setDashboard(null);
+      setWithdrawals([]);
       return;
     }
-    const [orderResult, priceResult, dashboardResult] = await Promise.all([
+    const [orderResult, priceResult, dashboardResult, withdrawalResult] = await Promise.all([
       apiRequest(`/shops/${encodeURIComponent(approvedShop.id)}/orders`),
       apiRequest(`/shops/${encodeURIComponent(approvedShop.id)}/prices`),
       apiRequest(`/shops/${encodeURIComponent(approvedShop.id)}/dashboard`),
+      apiRequest(`/shops/${encodeURIComponent(approvedShop.id)}/withdrawals`),
     ]);
     setShop(approvedShop);
-    setOrders(orderResult.orders);
-    setDashboard(dashboardResult.dashboard);
+    setOrders(orderResult.orders || []);
+    setDashboard(dashboardResult.dashboard || null);
+    setWithdrawals(withdrawalResult.withdrawals || []);
     setAvailability(approvedShop.availability_status);
     setPrices(
       Object.fromEntries(
@@ -137,16 +146,15 @@ export function Vendor() {
     }
   };
 
-  const advanceOrder = async (order) => {
-    const status = NEXT_TRANSITION[order.status];
-    if (!status || order.payment_status !== 'paid') return;
+  const updateOrderStatus = async (order, status, reason) => {
+    if (!status) return;
     setError('');
     setNotice('');
     setBusyOrder(order.id);
     try {
       await apiRequest(`/orders/${encodeURIComponent(order.id)}/transitions`, {
         method: 'POST',
-        body: JSON.stringify({ status }),
+        body: JSON.stringify(reason ? { status, reason } : { status }),
       });
       await loadShopData();
     } catch (requestError) {
@@ -219,10 +227,25 @@ export function Vendor() {
           {error && <p className="er" role="alert">{error}</p>}
           {notice && <p className="ok" role="status">{notice}</p>}
           <div className="stats">
-            <div className="card"><span className="mute">Total orders</span><b>{dashboard?.order_count ?? '—'}</b></div>
-            <div className="card"><span className="mute">Active orders</span><b>{dashboard?.active_orders ?? '—'}</b></div>
-            <div className="card"><span className="mute">Completed</span><b>{dashboard?.completed_orders ?? '—'}</b></div>
-            <div className="card"><span className="mute">Paid revenue</span><b>{NAIRA(Number(dashboard?.paid_revenue_kobo || 0) / 100)}</b></div>
+            <div className="card">
+              <span className="mute">Available balance</span>
+              <b>{dashboard ? formatKobo(dashboard.available_balance_kobo) : '—'}</b>
+            </div>
+            <div className="card">
+              <span className="mute">Pending settlement</span>
+              <b>{dashboard ? formatKobo(dashboard.pending_balance_kobo) : '—'}</b>
+              <small className="mute" style={{ display: 'block', fontSize: 12, marginTop: 2 }}>
+                Settles on delivery / pickup
+              </small>
+            </div>
+            <div className="card">
+              <span className="mute">Paid print revenue</span>
+              <b>{dashboard ? formatKobo(dashboard.paid_revenue_kobo) : '—'}</b>
+            </div>
+            <div className="card">
+              <span className="mute">Active / Completed</span>
+              <b>{dashboard ? `${dashboard.active_orders} / ${dashboard.completed_orders}` : '—'}</b>
+            </div>
           </div>
 
           <div className="vend">
@@ -232,36 +255,68 @@ export function Vendor() {
                 return (
                   <div className="col" key={column.status}>
                     <h3>{column.title}<span>{list.length}</span></h3>
-                    {list.length ? list.map((order) => (
-                      <article className="oc" key={order.id}>
-                        <b>{order.order_number}</b>
-                        <span>{order.fulfillment_mode === 'delivery' ? 'Delivery' : 'Shop pickup'}</span>
-                        <span className="mute">{order.status.replaceAll('_', ' ')} · {order.payment_status}</span>
-                        <span className="am">{NAIRA(Number(order.total_kobo) / 100)}</span>
-                        {order.payment_status === 'paid' && order.upload_id && (
-                          <button
-                            type="button"
-                            className="btn ghost"
-                            disabled={downloadingOrder === order.id}
-                            onClick={() => downloadOrderDocument(order)}
-                          >
-                            {downloadingOrder === order.id
-                              ? 'Preparing document…'
-                              : 'Download document'}
-                          </button>
-                        )}
-                        {NEXT_TRANSITION[order.status] && (
-                          <button
-                            disabled={order.payment_status !== 'paid' || busyOrder === order.id}
-                            onClick={() => advanceOrder(order)}
-                            title={order.payment_status !== 'paid' ? 'Payment must be confirmed before fulfillment.' : ''}
-                          >
-                            {busyOrder === order.id ? 'Saving…' : NEXT_LABEL[order.status]}
-                          </button>
-                        )}
-                        {order.payment_status !== 'paid' && <small className="note">Waiting for confirmed payment; do not begin printing.</small>}
-                      </article>
-                    )) : <div className="empty">Nothing here right now.</div>}
+                    {list.length ? list.map((order) => {
+                      const nextAction = getNextOrderAction(order);
+                      const canCancelUnpaid =
+                        order.status === 'placed' && order.payment_status !== 'paid';
+                      return (
+                        <article className="oc" key={order.id}>
+                          <b>{order.order_number}</b>
+                          <span>{order.fulfillment_mode === 'delivery' ? 'Delivery' : 'Shop pickup'}</span>
+                          <span className="mute">{order.status.replaceAll('_', ' ')} · {order.payment_status}</span>
+                          <span className="am">
+                            {formatKobo(order.subtotal_kobo ?? order.total_kobo)}
+                            {Number(order.delivery_fee_kobo) > 0 && (
+                              <small className="mute" style={{ display: 'block', fontSize: 12, fontWeight: 500 }}>
+                                Print subtotal (+ {formatKobo(order.delivery_fee_kobo)} rider fee)
+                              </small>
+                            )}
+                          </span>
+                          {order.payment_status === 'paid' && order.upload_id && (
+                            <button
+                              type="button"
+                              className="btn ghost"
+                              disabled={downloadingOrder === order.id}
+                              onClick={() => downloadOrderDocument(order)}
+                            >
+                              {downloadingOrder === order.id
+                                ? 'Preparing document…'
+                                : 'Download document'}
+                            </button>
+                          )}
+                          {nextAction && (
+                            <button
+                              type="button"
+                              disabled={busyOrder === order.id}
+                              onClick={() => updateOrderStatus(order, nextAction.status)}
+                            >
+                              {busyOrder === order.id ? 'Saving…' : nextAction.label}
+                            </button>
+                          )}
+                          {canCancelUnpaid && (
+                            <button
+                              type="button"
+                              className="btn ghost"
+                              disabled={busyOrder === order.id}
+                              onClick={() =>
+                                updateOrderStatus(
+                                  order,
+                                  'cancelled',
+                                  'Cancelled by print shop while unpaid',
+                                )
+                              }
+                            >
+                              {busyOrder === order.id ? 'Cancelling…' : 'Cancel unpaid order'}
+                            </button>
+                          )}
+                          {order.payment_status !== 'paid' && (
+                            <small className="note">
+                              Waiting for confirmed payment; do not begin printing.
+                            </small>
+                          )}
+                        </article>
+                      );
+                    }) : <div className="empty">Nothing here right now.</div>}
                   </div>
                 );
               })}
@@ -292,6 +347,53 @@ export function Vendor() {
                 {saving ? 'Saving…' : 'Save new price version'}
               </button>
             </form>
+          </div>
+
+          <div className="vend-extra">
+            <WithdrawalSection
+              title="Withdraw shop earnings"
+              subtitle="Print revenue moves to available balance once an order is collected or delivered."
+              availableKobo={dashboard?.available_balance_kobo || 0}
+              withdrawnKobo={dashboard?.withdrawn_kobo || 0}
+              withdrawals={withdrawals}
+              endpoint={`/shops/${encodeURIComponent(shop.id)}/withdrawals`}
+              onSuccess={loadShopData}
+            />
+
+            <div className="card hist-card">
+              <h3>Past & completed orders</h3>
+              {orders.filter((order) => PAST_STATUSES.has(order.status)).length === 0 ? (
+                <p className="mute" style={{ marginTop: 8 }}>
+                  Delivered, collected, and cancelled orders will appear here.
+                </p>
+              ) : (
+                <div className="hist-list">
+                  {orders
+                    .filter((order) => PAST_STATUSES.has(order.status))
+                    .map((order) => (
+                      <div className="hist-row" key={order.id}>
+                        <div className="min-w-0">
+                          <div className="hist-top">
+                            <b>{order.order_number}</b>
+                            <span className="pill">{order.status.replaceAll('_', ' ')}</span>
+                          </div>
+                          <div className="mute">
+                            {order.fulfillment_mode === 'delivery' ? 'Delivery' : 'Shop pickup'}
+                            {' · '}
+                            {order.payment_status}
+                            {order.updated_at || order.created_at
+                              ? ` · ${formatShortDate(order.updated_at || order.created_at)}`
+                              : ''}
+                          </div>
+                        </div>
+                        <b className="hist-amt">
+                          {formatKobo(order.subtotal_kobo ?? order.total_kobo)}
+                        </b>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>

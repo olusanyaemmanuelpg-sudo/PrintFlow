@@ -965,6 +965,311 @@ function ApplicationsView({ staff }) {
   );
 }
 
+function withdrawalStatusLabel(status) {
+  if (status === 'completed') return 'Paid';
+  if (status === 'failed') return 'Rejected · refunded';
+  if (status === 'processing') return 'Processing';
+  return 'Pending';
+}
+
+function WithdrawalsView() {
+  const [withdrawals, setWithdrawals] = useState([]);
+  const [summary, setSummary] = useState(null);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('pending');
+  const [typeFilter, setTypeFilter] = useState('all');
+  const [offset, setOffset] = useState(0);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState('');
+  const [notes, setNotes] = useState({});
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const limit = 25;
+
+  useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      const params = new URLSearchParams({
+        limit: String(limit),
+        offset: String(offset),
+      });
+      if (search.trim()) params.set('search', search.trim());
+      if (statusFilter !== 'all') params.set('status', statusFilter);
+      if (typeFilter !== 'all') params.set('account_type', typeFilter);
+
+      try {
+        const result = await apiRequest(`/admin/withdrawals?${params}`);
+        if (!active) return;
+        setWithdrawals(result.withdrawals || []);
+        setSummary(result.summary || null);
+        setTotal(result.pagination?.total || 0);
+        setError('');
+      } catch (requestError) {
+        if (active) {
+          setError(
+            requestError instanceof Error
+              ? requestError.message
+              : 'Could not load withdrawal requests.',
+          );
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }, 200);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [limit, offset, refreshVersion, search, statusFilter, typeFilter]);
+
+  const decide = async (item, decision) => {
+    const note = (notes[item.id] || '').trim();
+    if (decision === 'reject' && note.length < 3) {
+      setError('Enter a brief rejection reason (at least 3 characters) before refunding.');
+      return;
+    }
+
+    setError('');
+    setNotice('');
+    setBusyId(item.id);
+    try {
+      await apiRequest(`/admin/withdrawals/${encodeURIComponent(item.id)}/decision`, {
+        method: 'POST',
+        body: JSON.stringify(
+          decision === 'pay'
+            ? {
+                decision: 'pay',
+                ...(note ? { settlement_reference: note } : {}),
+              }
+            : {
+                decision: 'reject',
+                failure_reason: note,
+              },
+        ),
+      });
+      setNotice(
+        decision === 'pay'
+          ? `Marked ${item.reference} (${koboMoney(item.amount_kobo)}) as paid.`
+          : `Rejected ${item.reference} and refunded ${koboMoney(item.amount_kobo)} to available balance.`,
+      );
+      setLoading(true);
+      setRefreshVersion((v) => v + 1);
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : 'Could not process this withdrawal request.',
+      );
+    } finally {
+      setBusyId('');
+    }
+  };
+
+  return (
+    <section className="admin-panel">
+      <div className="admin-metrics">
+        <article className="card">
+          <span className="mute">Pending requests</span>
+          <b>{summary ? summary.pending_count : '—'}</b>
+        </article>
+        <article className="card">
+          <span className="mute">Pending payout volume</span>
+          <b>{summary ? koboMoney(summary.pending_amount_kobo) : '—'}</b>
+        </article>
+        <article className="card">
+          <span className="mute">Total paid out</span>
+          <b>{summary ? koboMoney(summary.completed_amount_kobo) : '—'}</b>
+        </article>
+      </div>
+
+      <div className="admin-toolbar">
+        <label className="admin-search">
+          Search payouts
+          <input
+            type="search"
+            value={search}
+            placeholder="Reference, requester, shop, bank, or account name"
+            onChange={(event) => {
+              setOffset(0);
+              setError('');
+              setLoading(true);
+              setSearch(event.target.value);
+            }}
+          />
+        </label>
+        <label className="admin-filter">
+          Status
+          <select
+            value={statusFilter}
+            onChange={(event) => {
+              setOffset(0);
+              setError('');
+              setLoading(true);
+              setStatusFilter(event.target.value);
+            }}
+          >
+            <option value="pending">Pending payout</option>
+            <option value="completed">Paid</option>
+            <option value="failed">Rejected</option>
+            <option value="all">All statuses</option>
+          </select>
+        </label>
+        <label className="admin-filter">
+          Account
+          <select
+            value={typeFilter}
+            onChange={(event) => {
+              setOffset(0);
+              setError('');
+              setLoading(true);
+              setTypeFilter(event.target.value);
+            }}
+          >
+            <option value="all">Riders & shops</option>
+            <option value="rider">Riders only</option>
+            <option value="shop">Print shops only</option>
+          </select>
+        </label>
+      </div>
+
+      {error && <p className="er" role="alert">{error}</p>}
+      {notice && <p className="ok" role="status">{notice}</p>}
+      {loading && <div className="card empty">Loading withdrawal requests…</div>}
+
+      <div className="admin-orders-list">
+        {withdrawals.map((item) => {
+          const isPending = item.status === 'pending' || item.status === 'processing';
+          return (
+            <article className="card admin-order" key={item.id}>
+              <div className="admin-order-top">
+                <div className="admin-order-heading">
+                  <b>{item.reference}</b>
+                  <div className="admin-badges">
+                    <span className="admin-badge">
+                      {item.account_type === 'shop' ? 'Print shop' : 'Rider'}
+                    </span>
+                    <span className={`admin-badge${item.status === 'completed' ? ' paid' : ''}`}>
+                      {withdrawalStatusLabel(item.status)}
+                    </span>
+                  </div>
+                </div>
+                <strong className="admin-order-amount">{koboMoney(item.amount_kobo)}</strong>
+              </div>
+
+              <div className="admin-order-meta">
+                <span>
+                  <b>Requester</b>
+                  {item.requester_name} · {item.requester_email}
+                  {item.shop_name ? ` (${item.shop_name})` : ''}
+                </span>
+                <span>
+                  <b>Bank</b>
+                  {item.bank_name} ({item.bank_code})
+                </span>
+                <span>
+                  <b>Account</b>
+                  {item.account_number} · {item.account_name}
+                </span>
+                <span>
+                  <b>Requested</b>
+                  {dateLabel(item.created_at, {
+                    year: 'numeric',
+                    month: 'short',
+                    day: 'numeric',
+                  })}
+                </span>
+                {item.settlement_reference && (
+                  <span>
+                    <b>Settlement ref</b>
+                    {item.settlement_reference}
+                  </span>
+                )}
+                {item.processed_at && (
+                  <span>
+                    <b>Processed</b>
+                    {dateLabel(item.processed_at, {
+                      year: 'numeric',
+                      month: 'short',
+                      day: 'numeric',
+                    })}
+                    {item.processed_by_name ? ` · ${item.processed_by_name}` : ''}
+                  </span>
+                )}
+              </div>
+
+              {item.failure_reason && (
+                <p className="er" style={{ marginTop: 8, marginBottom: 0 }}>
+                  {item.failure_reason}
+                </p>
+              )}
+
+              {isPending && (
+                <div className="admin-wd-actions">
+                  <input
+                    type="text"
+                    maxLength={120}
+                    placeholder="Bank transfer reference (if paying) or rejection reason"
+                    value={notes[item.id] || ''}
+                    disabled={busyId === item.id}
+                    onChange={(event) => {
+                      const val = event.target.value;
+                      setNotes((prev) => ({ ...prev, [item.id]: val }));
+                    }}
+                  />
+                  <div className="row" style={{ marginTop: 0 }}>
+                    <button
+                      type="button"
+                      className="btn admin-small-btn"
+                      disabled={busyId === item.id}
+                      onClick={() => decide(item, 'pay')}
+                    >
+                      {busyId === item.id ? 'Processing…' : 'Mark as paid'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn ghost admin-small-btn"
+                      disabled={busyId === item.id}
+                      onClick={() => decide(item, 'reject')}
+                    >
+                      Reject & refund
+                    </button>
+                  </div>
+                </div>
+              )}
+            </article>
+          );
+        })}
+        {!loading && !withdrawals.length && (
+          <div className="card empty">No withdrawal requests match those filters.</div>
+        )}
+      </div>
+
+      <div className="row" style={{ justifyContent: 'space-between', marginTop: '14px' }}>
+        <button
+          className="btn ghost"
+          onClick={() => setOffset((value) => Math.max(0, value - limit))}
+          disabled={loading || offset === 0}
+        >
+          Previous
+        </button>
+        <span className="note">
+          {total ? `${offset + 1}–${Math.min(offset + limit, total)} of ${total}` : '0 withdrawals'}
+        </span>
+        <button
+          className="btn ghost"
+          onClick={() => setOffset((value) => value + limit)}
+          disabled={loading || offset + limit >= total}
+        >
+          Next
+        </button>
+      </div>
+    </section>
+  );
+}
+
 export function Admin({ staff, onSignOut }) {
   const [tab, setTab] = useState('overview');
   const [signOutError, setSignOutError] = useState('');
@@ -994,6 +1299,7 @@ export function Admin({ staff, onSignOut }) {
 
   const availableTabs = [
     ['overview', 'Overview', staffAccess?.permissions.analytics],
+    ['withdrawals', 'Withdrawals', staffAccess?.permissions.analytics],
     ['users', 'Users', staffAccess?.permissions.users],
     ['orders', 'Orders', staffAccess?.permissions.orders],
     ['applications', 'Applications', staffAccess?.permissions.applications],
@@ -1064,6 +1370,8 @@ export function Admin({ staff, onSignOut }) {
             )}
             {activeTab === 'overview' ? (
               <Overview />
+            ) : activeTab === 'withdrawals' ? (
+              <WithdrawalsView />
             ) : activeTab === 'users' ? (
               <UsersView />
             ) : activeTab === 'orders' ? (

@@ -2,6 +2,7 @@ const userModel = require('../models/userModel');
 const adminModel = require('../models/adminModel');
 const staffModel = require('../models/staffModel');
 const staffService = require('../services/staffService');
+const withdrawalService = require('../services/withdrawalService');
 const { normalizeEmail } = require('../auth/validation');
 const { getClientOrigin } = require('../config');
 
@@ -28,6 +29,13 @@ const PAYMENT_STATUSES = new Set([
   'review_required',
 ]);
 const REPORT_STATUSES = new Set(['open', 'in_progress', 'resolved']);
+const WITHDRAWAL_STATUSES = new Set([
+  'pending',
+  'processing',
+  'completed',
+  'failed',
+]);
+const WITHDRAWAL_ACCOUNT_TYPES = new Set(['rider', 'shop']);
 
 function parsePage(req, res) {
   if (
@@ -424,15 +432,134 @@ async function updateSupportReport(req, res, next) {
   }
 }
 
+async function listWithdrawals(req, res, next) {
+  const pagination = parsePage(req, res);
+  if (!pagination) return;
+  const search = parseSearch(req, res);
+  if (search === null) return;
+
+  const status = req.query.status || null;
+  const accountType = req.query.account_type || null;
+
+  if (status && !WITHDRAWAL_STATUSES.has(status)) {
+    return res.status(400).json({
+      error: {
+        code: 'INVALID_WITHDRAWAL_STATUS',
+        message: 'Choose a supported withdrawal status.',
+      },
+    });
+  }
+  if (accountType && !WITHDRAWAL_ACCOUNT_TYPES.has(accountType)) {
+    return res.status(400).json({
+      error: {
+        code: 'INVALID_ACCOUNT_TYPE',
+        message: 'Choose rider or shop.',
+      },
+    });
+  }
+
+  try {
+    const result = await withdrawalService.listWithdrawalsForStaff({
+      search,
+      status,
+      accountType,
+      ...pagination,
+    });
+    return res.json({
+      withdrawals: result.withdrawals,
+      summary: result.summary,
+      pagination: { ...pagination, total: result.total },
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function decideWithdrawal(req, res, next) {
+  if (!UUID_PATTERN.test(req.params.withdrawalId)) {
+    return res.status(400).json({
+      error: {
+        code: 'INVALID_WITHDRAWAL_ID',
+        message: 'The withdrawal ID is invalid.',
+      },
+    });
+  }
+  const decision = req.body?.decision;
+  const settlementReference =
+    typeof req.body?.settlement_reference === 'string'
+      ? req.body.settlement_reference.trim()
+      : '';
+  const failureReason =
+    typeof req.body?.failure_reason === 'string'
+      ? req.body.failure_reason.trim()
+      : '';
+
+  if (!['pay', 'reject'].includes(decision)) {
+    return res.status(400).json({
+      error: {
+        code: 'INVALID_WITHDRAWAL_DECISION',
+        message: 'Decision must be pay or reject.',
+      },
+    });
+  }
+  if (settlementReference.length > 120) {
+    return res.status(400).json({
+      error: {
+        code: 'INVALID_SETTLEMENT_REFERENCE',
+        message: 'Settlement reference must be 120 characters or fewer.',
+      },
+    });
+  }
+  if (decision === 'reject' && (failureReason.length < 3 || failureReason.length > 255)) {
+    return res.status(400).json({
+      error: {
+        code: 'INVALID_REJECTION_REASON',
+        message: 'Provide a rejection reason (3–255 characters) before refunding.',
+      },
+    });
+  }
+
+  try {
+    const result = await withdrawalService.decideWithdrawal({
+      withdrawalId: req.params.withdrawalId,
+      staffUserId: req.authUser.id,
+      decision,
+      settlementReference: settlementReference || null,
+      failureReason: failureReason || null,
+    });
+    if (result.kind === 'not_found') {
+      return res.status(404).json({
+        error: {
+          code: 'WITHDRAWAL_NOT_FOUND',
+          message: 'Withdrawal request not found.',
+        },
+      });
+    }
+    if (result.kind === 'already_processed') {
+      return res.status(409).json({
+        error: {
+          code: 'WITHDRAWAL_ALREADY_PROCESSED',
+          message: 'This withdrawal request has already been processed.',
+        },
+      });
+    }
+    return res.json({ withdrawal: result.withdrawal });
+  } catch (error) {
+    return next(error);
+  }
+}
+
 module.exports = {
   acceptStaffInvitation,
   createStaffInvitation,
+  decideWithdrawal,
   getStaffProfile,
   getAnalytics,
   getOrderHistory,
   listOrders,
   listSupportReports,
   listUsers,
+  listWithdrawals,
   resetStaffMfa,
   updateSupportReport,
 };

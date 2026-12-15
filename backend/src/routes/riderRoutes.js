@@ -5,6 +5,7 @@ const {
   getActiveRiderJob,
   getMyActiveRiderJob,
   getRiderAvailability,
+  getRiderCompletedDeliveries,
   getRiderEarnings,
   listRiderOffers,
   markJobPickedUp,
@@ -14,6 +15,10 @@ const {
   updateLocationConsent,
   validateDeliveryTicket,
 } = require('../controllers/riderController');
+const {
+  createRiderWithdrawal,
+  listRiderWithdrawals,
+} = require('../controllers/withdrawalController');
 const { authenticate } = require('../middleware/authenticate');
 const {
   requireAssignedJob,
@@ -98,6 +103,24 @@ router.post(
 );
 
 router.get('/riders/me/earnings', authenticate, requireRider, getRiderEarnings);
+router.get(
+  '/riders/me/deliveries',
+  authenticate,
+  requireRider,
+  getRiderCompletedDeliveries,
+);
+router.get(
+  '/riders/me/withdrawals',
+  authenticate,
+  requireRider,
+  listRiderWithdrawals,
+);
+router.post(
+  '/riders/me/withdrawals',
+  authenticate,
+  requireRider,
+  createRiderWithdrawal,
+);
 router.post(
   '/riders/:riderId/payouts',
   authenticate,

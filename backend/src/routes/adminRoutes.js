@@ -2,11 +2,13 @@ const { Router } = require('express');
 const {
   acceptStaffInvitation,
   createStaffInvitation,
+  decideWithdrawal,
   getAnalytics,
   getOrderHistory,
   getStaffProfile,
   listOrders,
   listSupportReports,
+  listWithdrawals,
   resetStaffMfa,
   updateSupportReport,
 } = require('../controllers/adminController');
@@ -51,6 +53,18 @@ router.get(
   authenticate,
   requireStaffPermission('analytics_read'),
   getAnalytics,
+);
+router.get(
+  '/admin/withdrawals',
+  authenticate,
+  requireStaffPermission('analytics_read'),
+  listWithdrawals,
+);
+router.post(
+  '/admin/withdrawals/:withdrawalId/decision',
+  authenticate,
+  requireStaffPermission('analytics_read'),
+  decideWithdrawal,
 );
 router.get(
   '/admin/support/reports',
