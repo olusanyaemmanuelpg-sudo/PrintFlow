@@ -2,17 +2,28 @@ require('dotenv').config();
 
 const { pool } = require('./pool');
 const ridersModule = require('../modules/riders');
+const { logger, runWithLogContext } = require('../shared/logger');
 
 async function cleanup() {
-  try {
-    const deleted = await ridersModule.cleanupExpiredLocations();
-    console.log(`Deleted ${deleted} expired rider location record(s).`);
-  } finally {
-    await pool.end();
-  }
+  return runWithLogContext({ job: 'cleanup_rider_locations' }, async () => {
+    try {
+      const deleted = await ridersModule.cleanupExpiredLocations();
+      logger.info({
+        event: 'rider_location_cleanup_completed',
+        deleted_count: deleted,
+      });
+    } finally {
+      await pool.end();
+    }
+  });
 }
 
 cleanup().catch((error) => {
-  console.error('Rider location cleanup failed:', error.code || error.name);
+  logger.error({
+    job: 'cleanup_rider_locations',
+    event: 'rider_location_cleanup_failed',
+    error_code: error.code || error.name || 'UnknownError',
+    error,
+  });
   process.exitCode = 1;
 });

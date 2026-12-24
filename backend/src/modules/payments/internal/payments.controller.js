@@ -1,3 +1,4 @@
+const { logger } = require('../../../shared/logger');
 const paymentsService = require('./payments.service');
 
 const UUID_PATTERN =
@@ -10,6 +11,13 @@ function paymentError(res, status, code, message) {
 
 function handleProviderError(error, res) {
   if (!String(error.code || '').startsWith('NOVAC_')) return false;
+  logger.error({
+    module: 'payments',
+    event: 'payment_provider_failed',
+    provider: 'novac',
+    error_code: error.code,
+    error,
+  });
   const status = error.code === 'NOVAC_CONFIGURATION_MISSING' ||
     error.code === 'NOVAC_TEST_KEYS_REQUIRED'
     ? 503
@@ -142,15 +150,14 @@ async function novacWebhook(req, res, next) {
       );
     }
     if (['duplicate_success', 'review_required'].includes(result.kind)) {
-      console.warn(
-        JSON.stringify({
-          event: result.kind === 'review_required'
-            ? 'payment_review_required'
-            : 'duplicate_payment_success',
-          provider: 'novac',
-          transaction_reference: reference,
-        }),
-      );
+      logger.warn({
+        module: 'payments',
+        event: result.kind === 'review_required'
+          ? 'payment_review_required'
+          : 'duplicate_payment_success',
+        provider: 'novac',
+        transaction_reference: reference,
+      });
     }
     return res.status(200).json({
       received: true,

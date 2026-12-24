@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const { getJwtAccessSecret } = require('../config');
+const { setLogContext } = require('../shared/logger');
 const usersModule = require('../modules/users');
 
 async function authenticate(req, res, next) {
@@ -51,6 +52,7 @@ async function authenticate(req, res, next) {
 
     req.authUser = user;
     req.sessionId = claims.sid;
+    setLogContext({ user_id: user.id });
     return next();
   } catch (error) {
     return next(error);

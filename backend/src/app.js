@@ -6,6 +6,7 @@ const { pool } = require('./database/pool');
 const { config, getClientOrigins } = require('./config');
 const { authenticate } = require('./middleware/authenticate');
 const { requireSameOrigin } = require('./middleware/requireSameOrigin');
+const { logger, runWithLogContext } = require('./shared/logger');
 const adminModule = require('./modules/admin');
 const applicationsModule = require('./modules/applications');
 const authModule = require('./modules/auth');
@@ -26,19 +27,21 @@ app.use((req, res, next) => {
   const startedAt = Date.now();
   req.requestId = requestId;
   res.set('X-Request-Id', requestId);
-  res.on('finish', () => {
-    console.info(
-      JSON.stringify({
+  return runWithLogContext({ request_id: requestId }, () => {
+    res.on('finish', () => {
+      const route = req.route
+        ? `${req.baseUrl || res.locals.routeBaseUrl || ''}${req.route.path}`
+        : 'unmatched';
+      logger.info({
         event: 'http_request',
-        request_id: requestId,
         method: req.method,
-        route: req.route?.path || 'unmatched',
+        route,
         status_code: res.statusCode,
         duration_ms: Date.now() - startedAt,
-      }),
-    );
+      });
+    });
+    return next();
   });
-  return next();
 });
 
 app.use(
@@ -88,14 +91,12 @@ app.get('/ready', async (req, res) => {
     await pool.query('SELECT 1');
     dependencies.database = 'ready';
   } catch (error) {
-    console.error(
-      JSON.stringify({
-        event: 'readiness_dependency_failed',
-        request_id: req.requestId,
-        dependency: 'database',
-        error_code: error.code || error.name || 'UnknownError',
-      }),
-    );
+    logger.error({
+      event: 'readiness_dependency_failed',
+      dependency: 'database',
+      error_code: error.code || error.name || 'UnknownError',
+      error,
+    });
   }
 
   if (!config.clamav.enabled) {
@@ -106,14 +107,12 @@ app.get('/ready', async (req, res) => {
       dependencies.scanner = 'ready';
     } catch (error) {
       dependencies.scanner = 'unavailable';
-      console.error(
-        JSON.stringify({
-          event: 'readiness_dependency_failed',
-          request_id: req.requestId,
-          dependency: 'clamav',
-          error_code: error.code || error.name || 'UnknownError',
-        }),
-      );
+      logger.error({
+        event: 'readiness_dependency_failed',
+        dependency: 'clamav',
+        error_code: error.code || error.name || 'UnknownError',
+        error,
+      });
     }
   }
 
@@ -128,17 +127,28 @@ app.get('/ready', async (req, res) => {
   });
 });
 
-app.use('/api/v1/auth', authModule.createRoutes({ authenticate, requireSameOrigin }));
-app.use('/api/v1', usersModule.createRoutes({ authenticate }));
-app.use('/api/v1', shopsModule.createRoutes({ authenticate }));
-app.use(
+function mountRoutes(prefix, router) {
+  app.use(
+    prefix,
+    (req, res, next) => {
+      res.locals.routeBaseUrl = req.baseUrl;
+      return next();
+    },
+    router,
+  );
+}
+
+mountRoutes('/api/v1/auth', authModule.createRoutes({ authenticate, requireSameOrigin }));
+mountRoutes('/api/v1', usersModule.createRoutes({ authenticate }));
+mountRoutes('/api/v1', shopsModule.createRoutes({ authenticate }));
+mountRoutes(
   '/api/v1',
   ridersModule.createRoutes({
     authenticate,
     requireStaffPermission: adminModule.requireStaffPermission,
   }),
 );
-app.use(
+mountRoutes(
   '/api/v1',
   withdrawalsModule.createRoutes({
     authenticate,
@@ -146,18 +156,18 @@ app.use(
     requireShopOwner: shopsModule.requireShopOwner,
   }),
 );
-app.use('/api/v1', uploadsModule.createRoutes({ authenticate }));
-app.use('/api/v1', quotesModule.createRoutes({ authenticate }));
-app.use('/api/v1', ordersModule.createRoutes({ authenticate }));
-app.use('/api/v1', paymentsModule.createRoutes({ authenticate }));
-app.use(
+mountRoutes('/api/v1', uploadsModule.createRoutes({ authenticate }));
+mountRoutes('/api/v1', quotesModule.createRoutes({ authenticate }));
+mountRoutes('/api/v1', ordersModule.createRoutes({ authenticate }));
+mountRoutes('/api/v1', paymentsModule.createRoutes({ authenticate }));
+mountRoutes(
   '/api/v1',
   applicationsModule.createRoutes({
     authenticate,
     requireStaffPermission: adminModule.requireStaffPermission,
   }),
 );
-app.use('/api/v1', adminModule.createRoutes({ authenticate }));
+mountRoutes('/api/v1', adminModule.createRoutes({ authenticate }));
 
 app.use((req, res) => {
   res.status(404).json({
@@ -169,13 +179,17 @@ app.use((req, res) => {
 });
 
 app.use((error, req, res, next) => {
-  console.error(
-    JSON.stringify({
-      event: 'http_error',
-      request_id: req.requestId,
-      error_code: error.code || error.name || 'UnknownError',
-    }),
-  );
+  const route = req.route
+    ? `${req.baseUrl || res.locals.routeBaseUrl || ''}${req.route.path}`
+    : 'unmatched';
+  logger.error({
+    event: 'http_error',
+    method: req.method,
+    route,
+    path: req.originalUrl,
+    error_code: error.code || error.name || 'UnknownError',
+    error,
+  });
   res.status(500).json({
     error: {
       code: 'INTERNAL_ERROR',

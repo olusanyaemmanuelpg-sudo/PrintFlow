@@ -1,4 +1,5 @@
 const { config } = require('../../../config');
+const { logger } = require('../../../shared/logger');
 const uploadsService = require('./uploads.service');
 
 const ALLOWED_TYPES = new Set([
@@ -78,6 +79,12 @@ async function completeUpload(req, res, next) {
     if (
       ['MALWARE_SCANNER_NOT_CONFIGURED', 'MALWARE_SCANNER_UNAVAILABLE', 'MALWARE_SCANNER_TIMEOUT'].includes(error.code)
     ) {
+      logger.error({
+        module: 'uploads',
+        event: 'malware_scanner_failed',
+        error_code: error.code,
+        error,
+      });
       return res.status(503).json({
         error: {
           code: error.code,

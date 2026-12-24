@@ -1,4 +1,5 @@
 const { pool } = require('../../../database/pool');
+const { logger } = require('../../../shared/logger');
 const otpRepository = require('./otp.repository');
 const { messageCentralService } = require('./messageCentral.client');
 
@@ -69,6 +70,12 @@ function providerErrorResponse(res, error) {
     });
   }
   if (error.code === 'MESSAGE_CENTRAL_NOT_CONFIGURED') {
+    logger.error({
+      module: 'otp',
+      event: 'otp_provider_not_configured',
+      error_code: error.code,
+      error,
+    });
     return res.status(503).json({
       error: {
         code: 'OTP_SERVICE_NOT_CONFIGURED',
@@ -77,7 +84,12 @@ function providerErrorResponse(res, error) {
     });
   }
   if (typeof error.code === 'string' && error.code.startsWith('MESSAGE_CENTRAL_')) {
-    console.error('Message Central request failed:', error.code);
+    logger.error({
+      module: 'otp',
+      event: 'otp_provider_failed',
+      error_code: error.code,
+      error,
+    });
     return res.status(502).json({
       error: {
         code: 'OTP_PROVIDER_UNAVAILABLE',
