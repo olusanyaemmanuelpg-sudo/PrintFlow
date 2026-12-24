@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const jwt = require('jsonwebtoken');
 const { pool } = require('../../src/database/pool');
 const { config } = require('../../src/config');
-const phoneOtpService = require('../../src/services/phoneOtpService');
+const otpModule = require('../../src/modules/otp');
 const usersModule = require('../../src/modules/users');
 const authModule = require('../../src/modules/auth');
 const app = require('../../src/app');
@@ -57,10 +57,10 @@ test('POST /api/v1/auth/register creates pending user and sends OTP after COMMIT
     phone: '+2348031234567',
     phone_verified_at: null,
   }));
-  t.mock.method(phoneOtpService, 'createPendingChallenge', async () => ({
+  t.mock.method(otpModule, 'createPendingChallenge', async () => ({
     id: 'otp-1',
   }));
-  t.mock.method(phoneOtpService, 'deliverOtpChallenge', async () => {
+  t.mock.method(otpModule, 'deliverOtpChallenge', async () => {
     committedBeforeSend = queries.includes('COMMIT');
   });
 
@@ -171,7 +171,7 @@ test('POST /api/v1/auth/password/reset revokes all sessions inside the same tran
     id: userId,
     phone: '+2348031234567',
   }));
-  t.mock.method(phoneOtpService, 'validateOtpChallenge', async () => ({
+  t.mock.method(otpModule, 'validateOtpChallenge', async () => ({
     valid: true,
   }));
   let passwordUpdated = false;

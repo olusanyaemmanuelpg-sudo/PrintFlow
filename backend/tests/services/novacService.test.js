@@ -3,7 +3,7 @@ process.env.NOVAC_TEST_SECRET_KEY = 'nc_testsk_unit-test';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const novacService = require('../../src/services/novacService');
+const paymentsModule = require('../../src/modules/payments');
 
 const transactionReference = `PF-${'a'.repeat(36)}`;
 
@@ -24,7 +24,7 @@ test('initiates hosted checkout with the server amount and test public key', asy
     );
   });
 
-  const checkout = await novacService.createCheckout({
+  const checkout = await paymentsModule.createNovacCheckout({
     amountKobo: '1234',
     currency: 'NGN',
     transactionReference,
@@ -69,7 +69,7 @@ test('verifies transactions with the test secret key', async (context) => {
   });
 
   const transaction =
-    await novacService.verifyTransaction(transactionReference);
+    await paymentsModule.verifyNovacTransaction(transactionReference);
 
   assert.equal(
     request.url,
@@ -93,7 +93,7 @@ test('rejects unsafe checkout redirects and handles kobo conversion', async (con
   ));
 
   await assert.rejects(
-    novacService.createCheckout({
+    paymentsModule.createNovacCheckout({
       amountKobo: '1234',
       currency: 'NGN',
       transactionReference,
@@ -108,7 +108,7 @@ test('rejects unsafe checkout redirects and handles kobo conversion', async (con
     }),
     { code: 'NOVAC_INVALID_RESPONSE' },
   );
-  assert.equal(novacService.koboToMajorUnits('1234'), 12.34);
-  assert.equal(novacService.majorUnitsToKobo('12.34'), 1234);
-  assert.equal(novacService.majorUnitsToKobo('12.345'), null);
+  assert.equal(paymentsModule.koboToMajorUnits('1234'), 12.34);
+  assert.equal(paymentsModule.majorUnitsToKobo('12.34'), 1234);
+  assert.equal(paymentsModule.majorUnitsToKobo('12.345'), null);
 });

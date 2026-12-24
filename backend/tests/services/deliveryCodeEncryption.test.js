@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const {
   decryptDeliveryCode,
   encryptDeliveryCode,
-} = require('../../src/services/deliveryCodeEncryption');
+} = require('../../src/shared/deliveryCodeEncryption');
 
 test('encrypts and decrypts delivery codes', () => {
   const encrypted = encryptDeliveryCode('012345');

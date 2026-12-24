@@ -7,7 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const jwt = require('jsonwebtoken');
 const { pool } = require('../../src/database/pool');
-const phoneOtpService = require('../../src/services/phoneOtpService');
+const otpModule = require('../../src/modules/otp');
 const usersModule = require('../../src/modules/users');
 const app = require('../../src/app');
 
@@ -118,10 +118,10 @@ test('PATCH /api/v1/me updates fullName without OTP and triggers OTP only after 
       released = true;
     },
   }));
-  context.mock.method(phoneOtpService, 'createPendingChallenge', async () => ({
+  context.mock.method(otpModule, 'createPendingChallenge', async () => ({
     id: 'challenge-123',
   }));
-  context.mock.method(phoneOtpService, 'deliverOtpChallenge', async (challenge, phone) => {
+  context.mock.method(otpModule, 'deliverOtpChallenge', async (challenge, phone) => {
     committedBeforeDeliver = queries.includes('COMMIT');
     assert.equal(challenge.id, 'challenge-123');
     assert.equal(phone, '+2348098765432');
@@ -237,7 +237,7 @@ test('POST /api/v1/me/phone/verify commits failed attempt count and promotes ver
     },
     release() {},
   }));
-  context.mock.method(phoneOtpService, 'validateOtpChallenge', async () => {
+  context.mock.method(otpModule, 'validateOtpChallenge', async () => {
     return validAttempt ? { valid: true } : { valid: false, code: 'INVALID_OTP' };
   });
 

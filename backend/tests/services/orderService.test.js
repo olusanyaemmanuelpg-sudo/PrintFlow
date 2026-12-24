@@ -2,21 +2,40 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { pool } = require('../../src/database/pool');
-const orderModel = require('../../src/models/orderModel');
-const orderService = require('../../src/services/orderService');
+const quotesModule = require('../../src/modules/quotes');
+const shopsModule = require('../../src/modules/shops');
+const uploadsModule = require('../../src/modules/uploads');
+const ordersModule = require('../../src/modules/orders');
 
 test('creates an unpaid order from a current quote in one transaction', async (context) => {
   const clientCalls = [];
   context.mock.method(pool, 'connect', async () => ({
-    async query(query) {
+    async query(query, params) {
       clientCalls.push(query);
+      if (query.includes('FROM order_idempotency_keys i')) {
+        return { rows: [] };
+      }
+      if (query.includes('INSERT INTO order_idempotency_keys')) {
+        return { rowCount: 1, rows: [{ user_id: params[0] }] };
+      }
+      if (query.includes('FROM orders') && query.includes('WHERE quote_id = $1')) {
+        return { rows: [] };
+      }
+      if (query.includes('INSERT INTO orders')) {
+        return {
+          rows: [{
+            id: '00000000-0000-4000-8000-000000000024',
+            order_number: params[0],
+            status: 'placed',
+            payment_status: 'unpaid',
+          }],
+        };
+      }
       return { rows: [] };
     },
     release() {},
   }));
-  context.mock.method(orderModel, 'findIdempotencyRecord', async () => null);
-  context.mock.method(orderModel, 'insertIdempotencyRecord', async () => true);
-  context.mock.method(orderModel, 'findQuoteForUpdate', async () => ({
+  context.mock.method(quotesModule, 'findQuoteForOrder', async () => ({
     id: '00000000-0000-4000-8000-000000000021',
     shop_id: '00000000-0000-4000-8000-000000000022',
     shop_price_version: 3,
@@ -31,23 +50,16 @@ test('creates an unpaid order from a current quote in one transaction', async (c
     currency: 'NGN',
     is_valid: true,
   }));
-  context.mock.method(orderModel, 'findCleanUploadForOrder', async () => ({ id: 'upload' }));
-  context.mock.method(orderModel, 'findCurrentPriceVersion', async () => ({
+  context.mock.method(uploadsModule, 'findCleanUploadForOrder', async () => ({
+    id: 'upload',
+  }));
+  context.mock.method(shopsModule, 'verifyShopOpenForOrder', async () => ({
     approval_status: 'approved',
     availability_status: 'online',
     version: 3,
   }));
-  context.mock.method(orderModel, 'findOrderByQuote', async () => null);
-  context.mock.method(orderModel, 'insertOrder', async ({ orderNumber }) => ({
-    id: '00000000-0000-4000-8000-000000000024',
-    order_number: orderNumber,
-    status: 'placed',
-    payment_status: 'unpaid',
-  }));
-  context.mock.method(orderModel, 'linkIdempotencyRecord', async () => {});
-  context.mock.method(orderModel, 'insertInitialStatusEvent', async () => {});
 
-  const result = await orderService.createOrder({
+  const result = await ordersModule.createOrder({
     userId: '00000000-0000-4000-8000-000000000020',
     quoteId: '00000000-0000-4000-8000-000000000021',
     uploadId: '00000000-0000-4000-8000-000000000023',
@@ -70,24 +82,28 @@ test('replays an idempotent order response without returning internal fields', a
   context.mock.method(pool, 'connect', async () => ({
     async query(query) {
       clientCalls.push(query);
+      if (query.includes('FROM order_idempotency_keys i')) {
+        return {
+          rows: [{
+            request_hash: crypto.createHash('sha256').update(JSON.stringify(request)).digest('hex'),
+            order_id: 'order-id',
+            id: 'order-id',
+            order_number: 'PF-123',
+            status: 'placed',
+            payment_status: 'unpaid',
+            total_kobo: '10000',
+            currency: 'NGN',
+            fulfillment_mode: 'pickup',
+            created_at: '2025-01-01T00:00:00.000Z',
+          }],
+        };
+      }
       return { rows: [] };
     },
     release() {},
   }));
-  context.mock.method(orderModel, 'findIdempotencyRecord', async () => ({
-    request_hash: crypto.createHash('sha256').update(JSON.stringify(request)).digest('hex'),
-    order_id: 'order-id',
-    id: 'order-id',
-    order_number: 'PF-123',
-    status: 'placed',
-    payment_status: 'unpaid',
-    total_kobo: '10000',
-    currency: 'NGN',
-    fulfillment_mode: 'pickup',
-    created_at: '2025-01-01T00:00:00.000Z',
-  }));
 
-  const result = await orderService.createOrder({
+  const result = await ordersModule.createOrder({
     userId: '00000000-0000-4000-8000-000000000020',
     quoteId: '00000000-0000-4000-8000-000000000021',
     uploadId: '00000000-0000-4000-8000-000000000023',

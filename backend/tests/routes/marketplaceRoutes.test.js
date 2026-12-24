@@ -2,19 +2,17 @@ process.env.JWT_ACCESS_SECRET ||= Buffer.alloc(32, 1).toString('hex');
 process.env.DELIVERY_CODE_ENCRYPTION_KEY ||= Buffer.alloc(32, 7).toString(
   'base64',
 );
+process.env.R2_ACCOUNT_ID ||= 'test-account';
+process.env.R2_ACCESS_KEY_ID ||= 'test-access-key';
+process.env.R2_SECRET_ACCESS_KEY ||= 'test-secret-key';
+process.env.R2_BUCKET ||= 'test-bucket';
 
+const crypto = require('node:crypto');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const jwt = require('jsonwebtoken');
-const userModel = require('../../src/models/userModel');
-const staffModel = require('../../src/models/staffModel');
-const riderModel = require('../../src/models/riderModel');
-const shopModel = require('../../src/models/shopModel');
-const uploadModel = require('../../src/models/uploadModel');
-const orderService = require('../../src/services/orderService');
-const riderService = require('../../src/services/riderService');
-const shopService = require('../../src/services/shopService');
-const uploadService = require('../../src/services/uploadService');
+const { pool } = require('../../src/database/pool');
+const usersModule = require('../../src/modules/users');
 const app = require('../../src/app');
 
 const riderId = '00000000-0000-4000-8000-000000000011';
@@ -32,7 +30,13 @@ function tokenFor(userId, claims = {}) {
 }
 
 test('exercises rider, shop, order, and upload endpoints and access checks', async (context) => {
-  context.mock.method(userModel, 'findAuthenticatedUser', async (_sessionId, id) => {
+  const validCodeHash = crypto.createHash('sha256').update('111111').digest('hex');
+  const futureExpiry = new Date(Date.now() + 3600_000);
+  let completeAttempt = 0;
+  let payoutAttempt = 0;
+  let transitionOrder1Attempt = 0;
+
+  context.mock.method(usersModule, 'findAuthenticatedUser', async (_sessionId, id) => {
     if (id === missingSessionUserId) return null;
     const roles = id === riderId
       ? ['rider']
@@ -48,139 +52,317 @@ test('exercises rider, shop, order, and upload endpoints and access checks', asy
       phone_verified_at: null,
     };
   });
-  context.mock.method(staffModel, 'findMembership', async (id) => (
-    id === staffId ? { staff_role: 'administrator' } : null
+  context.mock.method(usersModule, 'hasRole', async (userId, role) => (
+    userId === riderId && role === 'rider'
   ));
 
-  context.mock.method(riderModel, 'listOffers', async () => [{ id: 'offer-1' }]);
-  context.mock.method(riderModel, 'getAvailability', async () => 'offline');
-  context.mock.method(riderModel, 'getActiveJob', async (jobId) => ({
-    id: jobId,
-    status: 'claimed',
-  }));
-  context.mock.method(riderModel, 'isJobAssigned', async (jobId, userId) => (
-    userId === riderId && jobId !== 'unassigned'
-  ));
-  context.mock.method(riderModel, 'markJobPickedUp', async (jobId) => (
-    jobId === 'invalid-state'
-      ? null
-      : { id: jobId, status: 'picked_up', picked_up_at: 'now' }
-  ));
-  context.mock.method(riderModel, 'getEarnings', async () => ({
-    balance_kobo: '5000',
-    earned_kobo: '5000',
-    paid_kobo: '0',
-    completed_jobs: 1,
-  }));
-  context.mock.method(riderService, 'setAvailability', async (_id, online) => (
-    online
-      ? { kind: 'updated', availability: 'online' }
-      : { kind: 'active_delivery' }
-  ));
-  context.mock.method(riderService, 'claimDeliveryJob', async ({ jobId }) => (
-    jobId === 'unavailable'
-      ? { kind: 'conflict' }
-      : jobId === 'offline'
-        ? { kind: 'offline' }
-        : jobId === 'active'
-          ? { kind: 'active_delivery' }
-      : { kind: 'claimed', deliveryJob: { id: jobId, status: 'claimed' } }
-  ));
-  context.mock.method(riderService, 'recordLocation', async (jobId) => (
-    jobId === 'throttled'
-      ? { kind: 'rate_limited' }
-      : jobId === 'inactive'
-        ? { kind: 'inactive' }
-        : { kind: 'recorded' }
-  ));
-  context.mock.method(riderService, 'updateLocationConsent', async (_jobId, _riderId, sharing) => (
-    ({ kind: 'updated', sharing })
-  ));
-  context.mock.method(riderService, 'recordPayout', async ({ reference }) => (
-    reference === 'duplicate'
-      ? { kind: 'duplicate_reference' }
-      : reference === 'insufficient'
-        ? { kind: 'insufficient_balance' }
-        : {
-            kind: 'recorded',
-            payout: { amount_kobo: '1000', payout_reference: reference },
-            balanceKobo: '4000',
-          }
-  ));
-  context.mock.method(riderService, 'completeDelivery', async (_jobId, _riderId, code) => {
-    if (code === '111112') return { kind: 'inactive' };
-    if (code === '111113') return { kind: 'locked' };
-    if (code === '111114') return { kind: 'invalid_code' };
-    return { kind: 'completed' };
-  });
-
-  context.mock.method(shopModel, 'listApprovedShops', async () => [{ id: 'shop-1' }]);
-  context.mock.method(shopModel, 'findApprovedShop', async (shopId) => (
-    shopId === 'missing' ? null : { id: shopId, name: 'Test shop' }
-  ));
-  context.mock.method(shopModel, 'findLatestPrices', async () => ({
-    version: 1,
-    black_white_per_page_kobo: 10,
-  }));
-  context.mock.method(shopModel, 'canManageShop', async (_shopId, userId) => (
-    userId === shopOwnerId
-  ));
-  context.mock.method(shopModel, 'setAvailability', async () => {});
-  context.mock.method(shopModel, 'listOrders', async () => [{ id: 'order-1' }]);
-  context.mock.method(shopModel, 'getDashboard', async () => ({
-    order_count: 1,
-    active_orders: 1,
-    completed_orders: 0,
-    paid_revenue_kobo: '0',
-  }));
-  context.mock.method(shopService, 'updatePrices', async ({ prices }) => ({
-    version: 2,
-    prices,
-  }));
-  context.mock.method(shopService, 'transitionOrder', async ({ orderId, nextStatus }) => {
-    if (orderId === 'missing') return { kind: 'forbidden' };
-    if (orderId === 'invalid-state') {
-      return { kind: 'invalid_transition', currentStatus: 'placed' };
+  context.mock.method(pool, 'query', async (sql, params = []) => {
+    if (sql.includes('FROM staff_memberships')) {
+      return {
+        rows: params[0] === staffId
+          ? [{ staff_role: 'administrator', granted_at: new Date() }]
+          : [],
+      };
     }
-    if (nextStatus === 'printing') return { kind: 'payment_required' };
-    return { kind: 'updated', order: { id: orderId, status: nextStatus } };
-  });
-
-  context.mock.method(orderService, 'getOrderForUser', async (orderId, userId) => (
-    orderId === 'missing' ? null : { id: orderId, user_id: userId }
-  ));
-  context.mock.method(orderService, 'getTrackingForOrder', async (orderId, userId) => (
-    orderId === 'tracking-order' && userId === studentId
-      ? {
-          order_id: orderId,
-          tracking: {
+    if (sql.includes("WHERE j.status = 'offered'")) {
+      return { rows: [{ id: 'offer-1' }] };
+    }
+    if (sql.includes('SELECT availability_status')) {
+      return { rows: [{ availability_status: 'offline' }] };
+    }
+    if (sql.includes('SELECT j.id, j.order_id') && sql.includes('WHERE j.id = $1')) {
+      return { rows: [{ id: params[0], status: 'claimed' }] };
+    }
+    if (sql.includes('SELECT id FROM delivery_jobs')) {
+      return {
+        rows: params[1] === riderId && params[0] !== 'unassigned'
+          ? [{ id: params[0] }]
+          : [],
+      };
+    }
+    if (sql.includes('completed_jobs')) {
+      return {
+        rows: [{
+          balance_kobo: '5000',
+          earned_kobo: '5000',
+          paid_kobo: '0',
+          completed_jobs: 1,
+        }],
+      };
+    }
+    if (sql.includes("WHERE approval_status = 'approved'")) {
+      return { rows: [{ id: 'shop-1' }] };
+    }
+    if (sql.includes("WHERE id = $1 AND approval_status = 'approved'")) {
+      return {
+        rows: params[0] === 'missing'
+          ? []
+          : [{ id: params[0], name: 'Test shop' }],
+      };
+    }
+    if (sql.includes('FROM shop_prices')) {
+      return { rows: [{ version: 1, black_white_per_page_kobo: 10 }] };
+    }
+    if (sql.includes('SELECT 1') && sql.includes('FROM shops s')) {
+      return {
+        rows: params[1] === shopOwnerId ? [{ '?column?': 1 }] : [],
+      };
+    }
+    if (sql.includes('UPDATE shops SET availability_status')) {
+      return { rows: [] };
+    }
+    if (sql.includes('FROM orders') && sql.includes('WHERE shop_id = $1')) {
+      return { rows: [{ id: 'order-1' }] };
+    }
+    if (sql.includes('AS paid_revenue_kobo')) {
+      return {
+        rows: [{
+          order_count: 1,
+          active_orders: 1,
+          completed_orders: 0,
+          paid_revenue_kobo: '0',
+          pending_balance_kobo: '0',
+          available_balance_kobo: '0',
+          withdrawn_kobo: '0',
+        }],
+      };
+    }
+    if (sql.includes('FROM orders o') && sql.includes('LEFT JOIN delivery_jobs j')) {
+      if (params[0] === 'tracking-order' && params[1] === studentId) {
+        return {
+          rows: [{
+            order_id: 'tracking-order',
+            delivery_job_id: 'job-1',
             status: 'claimed',
             sharing: true,
-            location: {
-              latitude: 6.4,
-              longitude: 3.4,
-              accuracy: 10,
-              observed_at: '2026-12-12T06:00:00.000Z',
-            },
-          },
+            latitude: 6.4,
+            longitude: 3.4,
+            accuracy: 10,
+            observed_at: '2026-12-12T06:00:00.000Z',
+          }],
+        };
+      }
+      return { rows: [] };
+    }
+    if (sql.includes('INSERT INTO uploads')) {
+      return { rows: [{ id: 'upload-1', expires_at: new Date(Date.now() + 86400_000) }] };
+    }
+    if (sql.includes('SELECT id, object_key, media_type, byte_size')) {
+      return {
+        rows: params[0] === 'missing'
+          ? []
+          : [{
+              id: params[0],
+              object_key: 'uploads/student/upload-1/doc.pdf',
+              media_type: 'application/pdf',
+              byte_size: 100,
+              scan_status: 'clean',
+              lifecycle_status: 'ready',
+            }],
+      };
+    }
+    if (sql.includes('SELECT u.object_key, u.original_filename')) {
+      return {
+        rows: params[0] === 'missing'
+          ? []
+          : [{
+              object_key: 'uploads/student/upload-1/doc.pdf',
+              original_filename: 'doc.pdf',
+              application_id: null,
+            }],
+      };
+    }
+    return { rows: [] };
+  });
+
+  context.mock.method(pool, 'connect', async () => {
+    let claimKey = null;
+    return {
+      async query(sql, params = []) {
+        if (sql.includes('WHERE claim_idempotency_key = $1')) {
+          claimKey = params[0];
+          return { rows: [] };
         }
-      : null
-  ));
-  context.mock.method(uploadService, 'createUpload', async () => ({
-    upload: { id: 'upload-1' },
-    uploadUrl: 'https://storage.example/upload',
-  }));
-  context.mock.method(uploadModel, 'markUploadComplete', async (uploadId) => (
-    uploadId === 'missing' ? null : { id: uploadId, lifecycle_status: 'ready' }
-  ));
-  context.mock.method(uploadService, 'completeUpload', async (uploadId) => (
-    uploadId === 'missing'
-      ? null
-      : { id: uploadId, scan_status: 'clean', lifecycle_status: 'ready' }
-  ));
-  context.mock.method(uploadService, 'getDownloadUrl', async (uploadId) => (
-    uploadId === 'missing' ? null : 'https://storage.example/download'
-  ));
+        if (sql.includes('SELECT availability_status') && sql.includes('FROM rider_profiles')) {
+          return {
+            rows: [{
+              availability_status: claimKey === 'claim-3' ? 'offline' : 'online',
+            }],
+          };
+        }
+        if (sql.includes('SELECT 1 FROM delivery_jobs')) {
+          const active = !claimKey || claimKey === 'claim-4';
+          return { rows: active ? [{ '?column?': 1 }] : [] };
+        }
+        if (sql.includes('UPDATE rider_profiles')) {
+          return { rows: [{ availability_status: params[1] }] };
+        }
+        if (sql.includes("SET status = 'claimed'")) {
+          return {
+            rows: params[0] === 'unavailable'
+              ? []
+              : [{ id: params[0], status: 'claimed' }],
+          };
+        }
+        if (sql.includes("SET status = 'picked_up'")) {
+          return {
+            rows: params[0] === 'invalid-state'
+              ? []
+              : [{
+                  id: params[0],
+                  order_id: 'order-1',
+                  rider_user_id: riderId,
+                  status: 'picked_up',
+                  picked_up_at: 'now',
+                }],
+          };
+        }
+        if (sql.includes('SELECT id, status') && sql.includes('FROM orders')) {
+          return { rows: [{ id: params[0], status: 'paid' }] };
+        }
+        if (sql.includes('SELECT j.status, j.location_sharing_consent_at')) {
+          if (params[0] === 'inactive') return { rows: [] };
+          return {
+            rows: [{
+              status: 'claimed',
+              location_sharing_consent_at: new Date(),
+              rate_limited: params[0] === 'throttled',
+            }],
+          };
+        }
+        if (sql.includes('SET location_sharing_consent_at')) {
+          return { rowCount: 1, rows: [{ id: params[0] }] };
+        }
+        if (sql.includes('SELECT j.delivery_code_hash')) {
+          completeAttempt += 1;
+          if (completeAttempt === 1) {
+            return { rows: [{ status: 'completed' }] };
+          }
+          if (completeAttempt === 2) {
+            return {
+              rows: [{
+                status: 'claimed',
+                payment_status: 'paid',
+                ticket_validated_at: new Date(),
+                delivery_code_hash: validCodeHash,
+                delivery_code_expires_at: futureExpiry,
+                failed_attempt_count: 5,
+                rider_payout_kobo: '0',
+                shop_id: null,
+              }],
+            };
+          }
+          return {
+            rows: [{
+              status: 'claimed',
+              payment_status: 'paid',
+              ticket_validated_at: new Date(),
+              delivery_code_hash: validCodeHash,
+              delivery_code_expires_at: futureExpiry,
+              failed_attempt_count: 0,
+              rider_payout_kobo: '0',
+              shop_id: null,
+              order_id: 'order-1',
+              order_status: 'handed_to_rider',
+            }],
+          };
+        }
+        if (sql.includes('FROM rider_ledger_accounts')) {
+          payoutAttempt += 1;
+          return {
+            rows: [{ balance_kobo: payoutAttempt === 2 ? '500' : '5000' }],
+          };
+        }
+        if (sql.includes('INSERT INTO rider_ledger_entries')) {
+          if (params[2] === 'duplicate') {
+            const err = new Error('duplicate payout reference');
+            err.code = '23505';
+            err.constraint = 'rider_ledger_payout_reference_unique';
+            throw err;
+          }
+          return {
+            rows: [{
+              id: 'entry-1',
+              entry_type: 'payout',
+              amount_kobo: params[1],
+              payout_reference: params[2],
+              created_at: new Date(),
+            }],
+          };
+        }
+        if (sql.includes('SELECT id FROM shops WHERE id = $1 FOR UPDATE')) {
+          return { rows: [{ id: params[0] }] };
+        }
+        if (sql.includes('MAX(version)')) {
+          return { rows: [{ version: 2 }] };
+        }
+        if (sql.includes('INSERT INTO shop_prices')) {
+          return {
+            rows: [{
+              version: params[1],
+              black_white_per_page_kobo: params[2],
+              colour_per_page_kobo: params[3],
+              spiral_per_copy_kobo: params[4],
+              hardcover_per_copy_kobo: params[5],
+            }],
+          };
+        }
+        if (sql.includes('FROM orders o') && sql.includes('FOR UPDATE OF o')) {
+          if (params[0] === 'missing') return { rows: [] };
+          if (params[0] === 'invalid-state') {
+            return {
+              rows: [{
+                id: 'invalid-state',
+                shop_id: 'shop-1',
+                status: 'ready',
+                payment_status: 'paid',
+                fulfillment_mode: 'pickup',
+                subtotal_kobo: '1000',
+              }],
+            };
+          }
+          transitionOrder1Attempt += 1;
+          if (transitionOrder1Attempt === 1) {
+            return {
+              rows: [{
+                id: 'order-1',
+                shop_id: 'shop-1',
+                status: 'placed',
+                payment_status: 'paid',
+                fulfillment_mode: 'delivery',
+                subtotal_kobo: '1000',
+              }],
+            };
+          }
+          return {
+            rows: [{
+              id: 'order-1',
+              shop_id: 'shop-1',
+              status: 'accepted',
+              payment_status: 'unpaid',
+              fulfillment_mode: 'delivery',
+              subtotal_kobo: '1000',
+            }],
+          };
+        }
+        if (sql.includes('FROM orders o') && sql.includes('WHERE o.id = $1 AND o.user_id = $2')) {
+          return {
+            rows: params[0] === 'missing'
+              ? []
+              : [{
+                  id: params[0],
+                  user_id: params[1],
+                  status: 'placed',
+                  payment_status: 'unpaid',
+                  fulfillment_mode: 'pickup',
+                }],
+          };
+        }
+        return { rows: [] };
+      },
+      release() {},
+    };
+  });
 
   const server = app.listen(0);
   context.after(() => new Promise((resolve) => server.close(resolve)));

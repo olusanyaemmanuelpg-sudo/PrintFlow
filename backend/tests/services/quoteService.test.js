@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { calculateQuote } = require('../../src/services/quoteService');
+const { calculateQuote } = require('../../src/modules/quotes');
 
 test('calculates print, binding, and delivery totals from kobo prices', () => {
   const amounts = calculateQuote(

@@ -109,6 +109,21 @@ async function listUsersForStaff({ search, role, limit, offset }) {
   };
 }
 
+async function findByEmailForUpdate(client, email) {
+  const result = await client.query(
+    `SELECT id, email
+     FROM users
+     WHERE lower(email) = $1
+     FOR UPDATE`,
+    [email],
+  );
+  return result.rows[0] || null;
+}
+
+async function lockUserForUpdate(client, userId) {
+  await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [userId]);
+}
+
 async function findByPhoneForUpdate(client, phone) {
   const result = await client.query(
     `SELECT id, phone, phone_verified_at
@@ -228,6 +243,35 @@ async function findPhoneVerificationById(queryable, userId) {
   return result.rows[0] || null;
 }
 
+async function findContactById(queryable, userId) {
+  const result = await queryable.query(
+    'SELECT id, full_name, email, phone FROM users WHERE id = $1',
+    [userId],
+  );
+  return result.rows[0] || null;
+}
+
+async function hasRole(queryable, userId, roleName) {
+  const result = await queryable.query(
+    `SELECT 1
+     FROM user_roles ur
+     JOIN roles r ON r.id = ur.role_id
+     WHERE ur.user_id = $1 AND r.name = $2
+     LIMIT 1`,
+    [userId, roleName],
+  );
+  return Boolean(result.rows[0]);
+}
+
+async function grantRole(client, userId, roleName) {
+  await client.query(
+    `INSERT INTO user_roles (user_id, role_id)
+     SELECT $1, id FROM roles WHERE name = $2
+     ON CONFLICT (user_id, role_id) DO NOTHING`,
+    [userId, roleName],
+  );
+}
+
 async function updatePassword(client, userId, passwordHash) {
   await client.query(
     'UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1',
@@ -239,13 +283,18 @@ module.exports = {
   createOrFindPending,
   findAccountForUpdate,
   findAuthenticatedUser,
+  findByEmailForUpdate,
   findByPhoneForUpdate,
   listUsersForStaff,
+  lockUserForUpdate,
   markPhoneVerified,
   phoneIsInUse,
+  findContactById,
   findCredentialsByEmail,
   findPasswordResetCandidateByEmail,
   findPhoneVerificationById,
+  grantRole,
+  hasRole,
   setPendingPhone,
   updateFullName,
   updatePassword,

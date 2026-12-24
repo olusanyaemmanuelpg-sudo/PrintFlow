@@ -9,8 +9,7 @@ const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { pool } = require('../../src/database/pool');
 const { config } = require('../../src/config');
-const otpChallengeModel = require('../../src/models/otpChallengeModel');
-const phoneOtpService = require('../../src/services/phoneOtpService');
+const otpModule = require('../../src/modules/otp');
 const usersModule = require('../../src/modules/users');
 const authModule = require('../../src/modules/auth');
 const app = require('../../src/app');
@@ -51,8 +50,8 @@ test('resends a verification OTP for an unverified account', async (t) => {
     id: 'user-1',
     phone_verified_at: null,
   }));
-  t.mock.method(otpChallengeModel, 'createPending', async () => challenge);
-  t.mock.method(phoneOtpService, 'deliverOtpChallenge', async (...args) => {
+  t.mock.method(otpModule, 'createPendingChallenge', async () => challenge);
+  t.mock.method(otpModule, 'deliverOtpChallenge', async (...args) => {
     deliveredChallenges.push(args);
   });
 
@@ -82,11 +81,11 @@ test('does not send another code for an already verified account', async (t) => 
     phone_verified_at: new Date(),
   }));
   const createPending = t.mock.method(
-    otpChallengeModel,
-    'createPending',
+    otpModule,
+    'createPendingChallenge',
     async () => ({ id: 'unexpected' }),
   );
-  t.mock.method(phoneOtpService, 'deliverOtpChallenge', async (...args) => {
+  t.mock.method(otpModule, 'deliverOtpChallenge', async (...args) => {
     deliveredChallenges.push(args);
   });
 
@@ -109,7 +108,7 @@ test('returns the existing cooldown response when a resend is rate limited', asy
     id: 'user-1',
     phone_verified_at: null,
   }));
-  t.mock.method(otpChallengeModel, 'createPending', async () => {
+  t.mock.method(otpModule, 'createPendingChallenge', async () => {
     const error = new Error('OTP_RATE_LIMITED');
     error.code = 'OTP_RATE_LIMITED';
     error.retryAfterSeconds = 42;

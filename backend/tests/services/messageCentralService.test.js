@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   createMessageCentralService,
-} = require('../../src/services/messageCentralService');
+} = require('../../src/modules/otp');
 
 const credentials = { authToken: 'dashboard-auth-token' };
 

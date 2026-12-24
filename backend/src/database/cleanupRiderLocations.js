@@ -1,11 +1,11 @@
 require('dotenv').config();
 
 const { pool } = require('./pool');
-const riderModel = require('../models/riderModel');
+const ridersModule = require('../modules/riders');
 
 async function cleanup() {
   try {
-    const deleted = await riderModel.cleanupExpiredLocations();
+    const deleted = await ridersModule.cleanupExpiredLocations();
     console.log(`Deleted ${deleted} expired rider location record(s).`);
   } finally {
     await pool.end();

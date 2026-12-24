@@ -12,13 +12,18 @@ module.exports = {
   updateProfile: usersService.updateProfile,
   verifyPendingPhone: usersService.verifyPendingPhone,
   findAuthenticatedUser: usersService.findAuthenticatedUser,
+  findByEmailForUpdate: usersService.findByEmailForUpdate,
   listUsersForStaff: usersService.listUsersForStaff,
+  lockUserForUpdate: usersService.lockUserForUpdate,
   createOrFindPending: usersService.createOrFindPending,
   findCredentialsByEmail: usersService.findCredentialsByEmail,
   findByPhoneForUpdate: usersService.findByPhoneForUpdate,
   findPasswordResetCandidateByEmail:
     usersService.findPasswordResetCandidateByEmail,
+  getContactById: usersService.getContactById,
   getPhoneVerificationStatus: usersService.getPhoneVerificationStatus,
+  grantRole: usersService.grantRole,
+  hasRole: usersService.hasRole,
   markPhoneVerified: usersService.markPhoneVerified,
   updatePassword: usersService.updatePassword,
   validatePendingPhoneVerification:

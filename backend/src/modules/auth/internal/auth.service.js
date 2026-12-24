@@ -3,7 +3,7 @@ const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { pool } = require('../../../database/pool');
 const { hashToken } = require('../../../shared/validation');
-const phoneOtpService = require('../../../services/phoneOtpService');
+const otpModule = require('../../otp');
 const usersModule = require('../../users');
 const authRepository = require('./auth.repository');
 const staffMfaService = require('./staffMfa.service');
@@ -101,7 +101,7 @@ async function register({ fullName, email, phone, matricNumber, password }) {
       passwordHash,
     });
     if (user && !user.phone_verified_at) {
-      challenge = await phoneOtpService.createPendingChallenge(client, {
+      challenge = await otpModule.createPendingChallenge(client, {
         userId: user.id,
         purpose: PHONE_VERIFICATION_PURPOSE,
         phone,
@@ -116,7 +116,7 @@ async function register({ fullName, email, phone, matricNumber, password }) {
   }
 
   if (challenge) {
-    await phoneOtpService.deliverOtpChallenge(challenge, phone);
+    await otpModule.deliverOtpChallenge(challenge, phone);
   }
   return { kind: 'pending_verification' };
 }
@@ -134,7 +134,7 @@ async function verifyPhone({ phone, code }) {
       return { kind: 'invalid_otp' };
     }
 
-    const verification = await phoneOtpService.validateOtpChallenge(client, {
+    const verification = await otpModule.validateOtpChallenge(client, {
       userId: user.id,
       purpose: PHONE_VERIFICATION_PURPOSE,
       phone,
@@ -168,7 +168,7 @@ async function resendPhoneVerification({ phone }) {
     await client.query('BEGIN');
     user = await usersModule.findByPhoneForUpdate(client, phone);
     if (user && !user.phone_verified_at) {
-      challenge = await phoneOtpService.createPendingChallenge(client, {
+      challenge = await otpModule.createPendingChallenge(client, {
         userId: user.id,
         purpose: PHONE_VERIFICATION_PURPOSE,
         phone,
@@ -183,7 +183,7 @@ async function resendPhoneVerification({ phone }) {
   }
 
   if (challenge) {
-    await phoneOtpService.deliverOtpChallenge(challenge, phone);
+    await otpModule.deliverOtpChallenge(challenge, phone);
   }
   return { kind: 'sent' };
 }
@@ -329,7 +329,7 @@ async function forgotPassword({ email }) {
     await client.query('BEGIN');
     user = await usersModule.findPasswordResetCandidateByEmail(client, email);
     if (user) {
-      challenge = await phoneOtpService.createPendingChallenge(client, {
+      challenge = await otpModule.createPendingChallenge(client, {
         userId: user.id,
         purpose: PASSWORD_RESET_PURPOSE,
         phone: user.phone,
@@ -367,7 +367,7 @@ async function resetPassword({ email, code, newPassword }) {
       return { kind: 'invalid_otp' };
     }
 
-    const verification = await phoneOtpService.validateOtpChallenge(client, {
+    const verification = await otpModule.validateOtpChallenge(client, {
       userId: user.id,
       purpose: PASSWORD_RESET_PURPOSE,
       phone: user.phone,

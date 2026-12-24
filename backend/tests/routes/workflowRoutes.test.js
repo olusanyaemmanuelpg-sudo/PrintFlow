@@ -6,13 +6,11 @@ process.env.DELIVERY_CODE_ENCRYPTION_KEY ||= Buffer.alloc(32, 7).toString(
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const jwt = require('jsonwebtoken');
-const applicationModel = require('../../src/models/applicationModel');
-const applicationService = require('../../src/services/applicationService');
-const orderService = require('../../src/services/orderService');
-const quoteService = require('../../src/services/quoteService');
-const userModel = require('../../src/models/userModel');
-const adminModel = require('../../src/models/adminModel');
-const staffModel = require('../../src/models/staffModel');
+const { pool } = require('../../src/database/pool');
+const quotesModule = require('../../src/modules/quotes');
+const shopsModule = require('../../src/modules/shops');
+const uploadsModule = require('../../src/modules/uploads');
+const usersModule = require('../../src/modules/users');
 const app = require('../../src/app');
 
 const studentId = '00000000-0000-4000-8000-000000000031';
@@ -41,7 +39,7 @@ function tokenFor(userId) {
 }
 
 test('exposes authenticated application, quote, order, and support workflows', async (context) => {
-  context.mock.method(userModel, 'findAuthenticatedUser', async (_sid, id) => ({
+  context.mock.method(usersModule, 'findAuthenticatedUser', async (_sid, id) => ({
     id,
     roles:
       [staffId, reviewerId, supportId].includes(id)
@@ -52,7 +50,7 @@ test('exposes authenticated application, quote, order, and support workflows', a
     phone: '+2348012345678',
     phone_verified_at: new Date(),
   }));
-  context.mock.method(userModel, 'listUsersForStaff', async (filters) => ({
+  context.mock.method(usersModule, 'listUsersForStaff', async (filters) => ({
     users: [
       {
         id: studentId,
@@ -64,60 +62,225 @@ test('exposes authenticated application, quote, order, and support workflows', a
     ],
     total: filters.role === 'student' ? 1 : 2,
   }));
-  context.mock.method(staffModel, 'findMembership', async (id) => {
-    const roles = {
-      [staffId]: 'administrator',
-      [reviewerId]: 'reviewer',
-      [supportId]: 'support',
-    };
-    return roles[id] ? { staff_role: roles[id] } : null;
+  context.mock.method(usersModule, 'hasRole', async () => false);
+  context.mock.method(usersModule, 'grantRole', async () => {});
+  context.mock.method(
+    uploadsModule,
+    'findOwnedCleanUploadsForApplication',
+    async (_client, _userId, uploadIds) => uploadIds.map((id) => ({ id })),
+  );
+  context.mock.method(uploadsModule, 'retainUploadsUntilDecision', async () => {});
+  context.mock.method(
+    uploadsModule,
+    'extendUploadRetentionAfterDecision',
+    async () => {},
+  );
+  context.mock.method(
+    uploadsModule,
+    'findCleanUploadForQuote',
+    async () => ({ id: uploadId }),
+  );
+  context.mock.method(
+    uploadsModule,
+    'findCleanUploadForOrder',
+    async () => ({ id: uploadId }),
+  );
+  context.mock.method(
+    shopsModule,
+    'findApprovedOnlineShopWithPrices',
+    async (shopId) => ({
+      shop_id: shopId,
+      shop_name: 'Campus Print',
+      version: 1,
+      black_white_per_page_kobo: '200',
+      colour_per_page_kobo: '400',
+      spiral_per_copy_kobo: '50000',
+      hardcover_per_copy_kobo: '150000',
+    }),
+  );
+  context.mock.method(shopsModule, 'verifyShopOpenForOrder', async () => ({
+    approval_status: 'approved',
+    availability_status: 'online',
+    version: 1,
+  }));
+  context.mock.method(quotesModule, 'findQuoteForOrder', async () => ({
+    id: quoteId,
+    user_id: studentId,
+    shop_id: '00000000-0000-4000-8000-000000000040',
+    shop_price_version: 1,
+    specs: {
+      upload_id: uploadId,
+      print_type: 'colour',
+      paper_size: 'A4',
+      page_count: 24,
+      copies: 1,
+      binding: 'none',
+      fulfillment_mode: 'pickup',
+      destination: null,
+    },
+    subtotal_kobo: '9600',
+    delivery_fee_kobo: '0',
+    total_kobo: '9600',
+    currency: 'NGN',
+    is_valid: true,
+  }));
+  context.mock.method(pool, 'query', async (sql, params = []) => {
+    if (sql.includes('FROM staff_memberships')) {
+      const roles = {
+        [staffId]: 'administrator',
+        [reviewerId]: 'reviewer',
+        [supportId]: 'support',
+      };
+      return {
+        rows: roles[params[0]]
+          ? [{ staff_role: roles[params[0]], granted_at: new Date() }]
+          : [],
+      };
+    }
+    if (sql.includes('count(*)::int AS total')) {
+      return { rows: [{ total: 0 }] };
+    }
+    if (sql.includes('AS active_orders')) {
+      return {
+        rows: [
+          {
+            order_count: 0,
+            unpaid_orders: 0,
+            active_orders: 0,
+            completed_orders: 0,
+            paid_orders: 0,
+            verified_paid_order_value_kobo: '0',
+          },
+        ],
+      };
+    }
+    if (sql.includes('INSERT INTO quotes')) {
+      return {
+        rows: [
+          {
+            id: quoteId,
+            user_id: params[0],
+            shop_id: params[1],
+            shop_price_version: params[2],
+            specs: params[3],
+            subtotal_kobo: params[4],
+            delivery_fee_kobo: params[5],
+            total_kobo: params[6],
+            currency: 'NGN',
+            expires_at: params[7],
+            created_at: new Date(),
+          },
+        ],
+      };
+    }
+    if (sql.includes('INSERT INTO support_reports')) {
+      return {
+        rows: [
+          {
+            id: '00000000-0000-4000-8000-000000000038',
+            order_id: params[0],
+            category: params[2],
+            status: 'open',
+            created_at: new Date(),
+          },
+        ],
+      };
+    }
+    return { rows: [] };
   });
-  context.mock.method(adminModel, 'listOrdersForStaff', async () => ({
-    orders: [],
-    total: 0,
+  context.mock.method(pool, 'connect', async () => ({
+    async query(sql, params = []) {
+      if (sql.includes('INSERT INTO order_idempotency_keys')) {
+        return { rowCount: 1, rows: [{ user_id: params[0] }] };
+      }
+      if (sql.includes('FROM application_documents')) {
+        return {
+          rows: [
+            {
+              upload_id: uploadId,
+              document_type: 'student_id',
+              scan_status: 'clean',
+              expires_at: null,
+            },
+            {
+              upload_id: '00000000-0000-4000-8000-000000000039',
+              document_type: 'selfie',
+              scan_status: 'clean',
+              expires_at: null,
+            },
+          ],
+        };
+      }
+      if (sql.includes('FROM role_applications a')) {
+        return {
+          rows: [
+            {
+              id: applicationId,
+              user_id: studentId,
+              application_type: 'rider',
+              status: 'pending',
+              submitted_data: {},
+              policy_version: '1.0',
+              policy_accepted_at: new Date(),
+              shop_id: null,
+            },
+          ],
+        };
+      }
+      if (sql.includes('INSERT INTO role_applications')) {
+        return {
+          rows: [
+            {
+              id: applicationId,
+              user_id: params[0],
+              application_type: params[1],
+              status: 'pending',
+              submitted_data: params[2],
+              policy_version: params[3],
+              policy_accepted_at: new Date(),
+              submitted_at: new Date(),
+            },
+          ],
+        };
+      }
+      if (sql.includes('UPDATE role_applications')) {
+        return {
+          rows: [
+            {
+              id: applicationId,
+              user_id: studentId,
+              application_type: 'rider',
+              status: 'approved',
+              submitted_data: {},
+              policy_version: '1.0',
+              policy_accepted_at: new Date(),
+              decision_reason: null,
+              submitted_at: new Date(),
+              decided_at: new Date(),
+            },
+          ],
+        };
+      }
+      if (sql.includes('INSERT INTO orders')) {
+        return {
+          rows: [
+            {
+              id: '00000000-0000-4000-8000-000000000037',
+              order_number: params[0],
+              status: 'placed',
+              payment_status: 'unpaid',
+              total_kobo: params[8],
+              currency: params[9],
+              fulfillment_mode: params[10],
+              created_at: new Date(),
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    },
+    release() {},
   }));
-  context.mock.method(adminModel, 'findOrderHistoryForStaff', async () => ({
-    id: '00000000-0000-4000-8000-000000000043',
-    events: [],
-  }));
-  context.mock.method(adminModel, 'getAnalytics', async () => ({
-    summary: { order_count: 0 },
-    daily: [],
-    shops: [],
-  }));
-  context.mock.method(adminModel, 'listSupportReports', async () => ({
-    reports: [],
-    total: 0,
-  }));
-  context.mock.method(adminModel, 'updateSupportReport', async () => ({
-    id: '00000000-0000-4000-8000-000000000044',
-    status: 'resolved',
-  }));
-  context.mock.method(applicationModel, 'listForUser', async () => []);
-  context.mock.method(applicationModel, 'listForStaff', async () => []);
-  context.mock.method(applicationService, 'submitApplication', async () => ({
-    kind: 'created',
-    application: { id: applicationId, status: 'pending' },
-  }));
-  context.mock.method(applicationService, 'decideApplication', async () => ({
-    kind: 'decided',
-    application: { id: applicationId, status: 'approved' },
-  }));
-  context.mock.method(quoteService, 'createQuote', async () => ({
-    kind: 'created',
-    quote: { id: quoteId, total_kobo: '10000', currency: 'NGN' },
-  }));
-  context.mock.method(orderService, 'createOrder', async () => ({
-    kind: 'created',
-    order: { id: '00000000-0000-4000-8000-000000000037', payment_status: 'unpaid' },
-  }));
-  context.mock.method(orderService, 'listOrdersForUser', async () => []);
-  context.mock.method(orderService, 'createSupportReport', async () => ({
-    id: '00000000-0000-4000-8000-000000000038',
-    status: 'open',
-  }));
-  context.mock.method(orderService, 'listSupportReports', async () => []);
-  context.mock.method(orderService, 'listOrderEvents', async () => []);
 
   const server = app.listen(0);
   context.after(() => new Promise((resolve) => server.close(resolve)));

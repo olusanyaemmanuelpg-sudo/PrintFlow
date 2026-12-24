@@ -1,6 +1,6 @@
 const { pool } = require('../../../database/pool');
 const usersRepository = require('./users.repository');
-const phoneOtpService = require('../../../services/phoneOtpService');
+const otpModule = require('../../otp');
 
 const PHONE_CHANGE_PURPOSE = 'phone_change';
 
@@ -59,7 +59,7 @@ async function updateProfile({ userId, fullName, phone }) {
         account.id,
         phone,
       );
-      challenge = await phoneOtpService.createPendingChallenge(client, {
+      challenge = await otpModule.createPendingChallenge(client, {
         userId: account.id,
         purpose: PHONE_CHANGE_PURPOSE,
         phone,
@@ -78,7 +78,7 @@ async function updateProfile({ userId, fullName, phone }) {
   }
 
   if (challenge) {
-    await phoneOtpService.deliverOtpChallenge(challenge, phone);
+    await otpModule.deliverOtpChallenge(challenge, phone);
   }
 
   return {
@@ -101,7 +101,7 @@ async function verifyPendingPhone({ userId, code }) {
       return { kind: 'no_phone_change_pending' };
     }
 
-    const verification = await phoneOtpService.validateOtpChallenge(client, {
+    const verification = await otpModule.validateOtpChallenge(client, {
       userId: account.id,
       purpose: PHONE_CHANGE_PURPOSE,
       phone: account.pending_phone,
@@ -146,6 +146,14 @@ function findCredentialsByEmail(email) {
   return usersRepository.findCredentialsByEmail(email);
 }
 
+function findByEmailForUpdate(client, email) {
+  return usersRepository.findByEmailForUpdate(client, email);
+}
+
+function lockUserForUpdate(client, userId) {
+  return usersRepository.lockUserForUpdate(client, userId);
+}
+
 function findByPhoneForUpdate(client, phone) {
   return usersRepository.findByPhoneForUpdate(client, phone);
 }
@@ -162,6 +170,18 @@ function getPhoneVerificationStatus(userId, { tx } = {}) {
   return usersRepository.findPhoneVerificationById(tx || pool, userId);
 }
 
+function getContactById(userId, { tx } = {}) {
+  return usersRepository.findContactById(tx || pool, userId);
+}
+
+function hasRole(userId, roleName, { tx } = {}) {
+  return usersRepository.hasRole(tx || pool, userId, roleName);
+}
+
+function grantRole(client, userId, roleName) {
+  return usersRepository.grantRole(client, userId, roleName);
+}
+
 function updatePassword(client, userId, passwordHash) {
   return usersRepository.updatePassword(client, userId, passwordHash);
 }
@@ -169,11 +189,16 @@ function updatePassword(client, userId, passwordHash) {
 module.exports = {
   createOrFindPending,
   findAuthenticatedUser,
+  findByEmailForUpdate,
   findByPhoneForUpdate,
   findCredentialsByEmail,
   findPasswordResetCandidateByEmail,
+  getContactById,
   getPhoneVerificationStatus,
+  grantRole,
+  hasRole,
   listUsersForStaff,
+  lockUserForUpdate,
   markPhoneVerified,
   toUserProfile,
   updatePassword,

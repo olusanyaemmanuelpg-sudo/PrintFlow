@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const {
   createDeliveryTicketToken,
   verifyDeliveryTicketToken,
-} = require('../../src/services/deliveryTicket');
+} = require('../../src/shared/deliveryTicket');
 
 const orderId = '00000000-0000-4000-8000-000000000051';
 const jobId = '00000000-0000-4000-8000-000000000052';

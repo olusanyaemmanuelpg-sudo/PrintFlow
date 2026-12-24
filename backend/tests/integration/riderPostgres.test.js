@@ -7,10 +7,8 @@ const crypto = require('node:crypto');
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { pool } = require('../../src/database/pool');
-const orderModel = require('../../src/models/orderModel');
-const orderService = require('../../src/services/orderService');
-const riderModel = require('../../src/models/riderModel');
-const riderService = require('../../src/services/riderService');
+const ordersModule = require('../../src/modules/orders');
+const ridersModule = require('../../src/modules/riders');
 
 test(
   'PostgreSQL serializes rider claims and enforces live-location and ledger rules',
@@ -118,10 +116,10 @@ test(
         client.release();
       }
 
-      assert.equal((await riderModel.listOffers(ids.riderA)).length, 0);
+      assert.equal((await ridersModule.listOffers(ids.riderA)).length, 0);
       assert.equal(
         (
-          await riderService.claimDeliveryJob({
+          await ridersModule.claimDeliveryJob({
             jobId: ids.jobs[0],
             riderId: ids.riderA,
             idempotencyKey: `integration-${crypto.randomUUID()}`,
@@ -133,8 +131,8 @@ test(
 
       assert.deepEqual(
         await Promise.all([
-          riderService.setAvailability(ids.riderA, true),
-          riderService.setAvailability(ids.riderB, true),
+          ridersModule.setAvailability(ids.riderA, true),
+          ridersModule.setAvailability(ids.riderB, true),
         ]),
         [
           { kind: 'updated', availability: 'online' },
@@ -143,13 +141,13 @@ test(
       );
 
       const claims = await Promise.all([
-        riderService.claimDeliveryJob({
+        ridersModule.claimDeliveryJob({
           jobId: ids.jobs[0],
           riderId: ids.riderA,
           idempotencyKey: `integration-${crypto.randomUUID()}`,
           shareLocation: true,
         }),
-        riderService.claimDeliveryJob({
+        ridersModule.claimDeliveryJob({
           jobId: ids.jobs[0],
           riderId: ids.riderB,
           idempotencyKey: `integration-${crypto.randomUUID()}`,
@@ -161,7 +159,7 @@ test(
 
       const winnerId = claims[0].kind === 'claimed' ? ids.riderA : ids.riderB;
       const loserId = winnerId === ids.riderA ? ids.riderB : ids.riderA;
-      const secondClaim = await riderService.claimDeliveryJob({
+      const secondClaim = await ridersModule.claimDeliveryJob({
         jobId: ids.jobs[1],
         riderId: loserId,
         idempotencyKey: `integration-${crypto.randomUUID()}`,
@@ -169,7 +167,7 @@ test(
       });
       assert.equal(secondClaim.kind, 'claimed');
 
-      const thirdClaim = await riderService.claimDeliveryJob({
+      const thirdClaim = await ridersModule.claimDeliveryJob({
         jobId: ids.jobs[2],
         riderId: winnerId,
         idempotencyKey: `integration-${crypto.randomUUID()}`,
@@ -177,12 +175,12 @@ test(
       });
       assert.equal(thirdClaim.kind, 'active_delivery');
       assert.equal(
-        (await riderService.setAvailability(winnerId, false)).kind,
+        (await ridersModule.setAvailability(winnerId, false)).kind,
         'active_delivery',
       );
 
       assert.deepEqual(
-        await riderService.recordLocation(ids.jobs[0], winnerId, {
+        await ridersModule.recordLocation(ids.jobs[0], winnerId, {
           latitude: 6.5244,
           longitude: 3.3792,
           accuracy: 10,
@@ -190,7 +188,7 @@ test(
         { kind: 'recorded' },
       );
       assert.deepEqual(
-        await riderService.recordLocation(ids.jobs[0], winnerId, {
+        await ridersModule.recordLocation(ids.jobs[0], winnerId, {
           latitude: 6.5245,
           longitude: 3.3793,
           accuracy: 10,
@@ -198,13 +196,13 @@ test(
         { kind: 'rate_limited' },
       );
 
-      const ownerTracking = await orderModel.findTrackingForOrder(
+      const ownerTracking = await ordersModule.getTrackingForOrder(
         ids.orders[0],
         ids.student,
       );
       assert.equal(ownerTracking.tracking.location.latitude, 6.5244);
       assert.equal(
-        await orderModel.findTrackingForOrder(ids.orders[0], ids.riderA),
+        await ordersModule.getTrackingForOrder(ids.orders[0], ids.riderA),
         null,
       );
 
@@ -214,37 +212,37 @@ test(
          WHERE job_id = $1`,
         [ids.jobs[0]],
       );
-      assert.equal(await riderModel.cleanupExpiredLocations(), 1);
-      const expiredTracking = await orderModel.findTrackingForOrder(
+      assert.equal(await ridersModule.cleanupExpiredLocations(), 1);
+      const expiredTracking = await ordersModule.getTrackingForOrder(
         ids.orders[0],
         ids.student,
       );
       assert.equal(expiredTracking.tracking.location, null);
 
-      await riderService.updateLocationConsent(ids.jobs[0], winnerId, false);
+      await ridersModule.updateLocationConsent(ids.jobs[0], winnerId, false);
       assert.equal(
         (
-          await riderService.recordLocation(ids.jobs[0], winnerId, {
+          await ridersModule.recordLocation(ids.jobs[0], winnerId, {
             latitude: 6.5245,
             longitude: 3.3793,
           })
         ).kind,
         'not_consented',
       );
-      const revokedTracking = await orderModel.findTrackingForOrder(
+      const revokedTracking = await ordersModule.getTrackingForOrder(
         ids.orders[0],
         ids.student,
       );
       assert.equal(revokedTracking.tracking.location, null);
 
-      const order = await orderService.getOrderForUser(
+      const order = await ordersModule.getOrderForUser(
         ids.orders[0],
         ids.student,
       );
       assert.ok(order.delivery_ticket?.token);
       assert.equal(
         (
-          await riderService.validateDeliveryTicket(
+          await ridersModule.validateDeliveryTicket(
             ids.jobs[0],
             winnerId,
             order.delivery_ticket.token,
@@ -254,7 +252,7 @@ test(
       );
       assert.equal(
         (
-          await riderService.completeDelivery(
+          await ridersModule.completeDelivery(
             ids.jobs[0],
             winnerId,
             order.delivery_code,
@@ -264,7 +262,7 @@ test(
       );
       assert.equal(
         (
-          await riderService.completeDelivery(
+          await ridersModule.completeDelivery(
             ids.jobs[0],
             winnerId,
             order.delivery_code,
@@ -272,7 +270,7 @@ test(
         ).kind,
         'inactive',
       );
-      assert.deepEqual(await riderModel.getEarnings(winnerId), {
+      assert.deepEqual(await ridersModule.getEarnings(winnerId), {
         balance_kobo: '1500',
         earned_kobo: '1500',
         paid_kobo: '0',
@@ -285,7 +283,7 @@ test(
       ];
       const payouts = await Promise.all(
         payoutReferences.map((reference) =>
-          riderService.recordPayout({
+          ridersModule.recordPayout({
             riderId: winnerId,
             staffId: ids.staff,
             amountKobo: '1000',
@@ -300,13 +298,13 @@ test(
       );
       const duplicateReference = `rider-test-payout-${crypto.randomUUID()}`;
       const duplicatePayouts = await Promise.all([
-        riderService.recordPayout({
+        ridersModule.recordPayout({
           riderId: winnerId,
           staffId: ids.staff,
           amountKobo: '100',
           reference: duplicateReference,
         }),
-        riderService.recordPayout({
+        ridersModule.recordPayout({
           riderId: winnerId,
           staffId: ids.staff,
           amountKobo: '100',
@@ -322,7 +320,7 @@ test(
         1,
       );
       assert.equal(
-        (await riderService.setAvailability(winnerId, false)).kind,
+        (await ridersModule.setAvailability(winnerId, false)).kind,
         'updated',
       );
     } finally {

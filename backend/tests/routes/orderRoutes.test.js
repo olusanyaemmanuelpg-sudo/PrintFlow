@@ -7,8 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const jwt = require('jsonwebtoken');
 const { pool } = require('../../src/database/pool');
-const userModel = require('../../src/models/userModel');
-const { encryptDeliveryCode } = require('../../src/services/deliveryCodeEncryption');
+const { encryptDeliveryCode } = require('../../src/shared/deliveryCodeEncryption');
 const app = require('../../src/app');
 
 const ownerId = '00000000-0000-4000-8000-000000000001';

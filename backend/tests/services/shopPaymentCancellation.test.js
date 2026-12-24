@@ -1,25 +1,28 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { pool } = require('../../src/database/pool');
-const shopModel = require('../../src/models/shopModel');
-const shopService = require('../../src/services/shopService');
+const shopsModule = require('../../src/modules/shops');
 
 test('does not cancel a paid order before refund handling exists', async (context) => {
   const statements = [];
   context.mock.method(pool, 'connect', async () => ({
     async query(statement) {
       statements.push(statement);
+      if (statement.includes('FROM orders o')) {
+        return {
+          rows: [{
+            id: '00000000-0000-4000-8000-000000000001',
+            status: 'paid',
+            payment_status: 'paid',
+          }],
+        };
+      }
       return { rows: [] };
     },
     release() {},
   }));
-  context.mock.method(shopModel, 'findManagedOrderForUpdate', async () => ({
-    id: '00000000-0000-4000-8000-000000000001',
-    status: 'paid',
-    payment_status: 'paid',
-  }));
 
-  const result = await shopService.transitionOrder({
+  const result = await shopsModule.transitionOrder({
     orderId: '00000000-0000-4000-8000-000000000001',
     userId: '00000000-0000-4000-8000-000000000002',
     nextStatus: 'cancelled',

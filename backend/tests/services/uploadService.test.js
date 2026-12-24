@@ -5,15 +5,13 @@ const os = require('node:os');
 const path = require('node:path');
 const { Readable } = require('node:stream');
 const { pool } = require('../../src/database/pool');
-const uploadModel = require('../../src/models/uploadModel');
-const r2Service = require('../../src/services/r2Service');
-const malwareScanner = require('../../src/services/malwareScanner');
+const uploadsModule = require('../../src/modules/uploads');
 const app = require('../../src/app');
 const {
   completeUpload,
   getDownloadUrl,
   inspectDocumentFile,
-} = require('../../src/services/uploadService');
+} = uploadsModule;
 
 function storedZip(entries) {
   const localRecords = [];
@@ -171,42 +169,61 @@ test('pauses malware scanning by default and validates config accordingly', () =
 
 test('markUploadComplete selects media_type for file validation', async (context) => {
   const queries = [];
+  const pdfBytes = Buffer.from('%PDF-1.7\nbody');
   context.mock.method(pool, 'query', async (sql) => {
     queries.push(sql);
-    if (sql.includes('SELECT')) {
+    if (sql.includes('SELECT id, object_key')) {
       return {
         rows: [
           {
             id: 'upload-1',
             object_key: 'uploads/u/1/doc.pdf',
             media_type: 'application/pdf',
-            byte_size: 13,
+            byte_size: pdfBytes.length,
             scan_status: 'pending',
             lifecycle_status: 'pending',
           },
         ],
       };
     }
+    if (sql.includes('UPDATE uploads') && sql.includes('RETURNING id, scan_status')) {
+      return {
+        rows: [{ id: 'upload-1', scan_status: 'clean', lifecycle_status: 'ready' }],
+      };
+    }
     return { rows: [] };
   });
 
-  const upload = await uploadModel.markUploadComplete('upload-1', 'user-1');
-  assert.equal(upload.media_type, 'application/pdf');
+  const result = await completeUpload('upload-1', 'user-1', {
+    scanEnabled: false,
+    storage: {
+      getObjectForScanning: async () => ({
+        ContentLength: pdfBytes.length,
+        Body: Readable.from([pdfBytes]),
+      }),
+    },
+  });
+  assert.equal(result.scan_status, 'clean');
   assert.match(queries[0], /\bmedia_type\b/);
 });
 
 test('download URL uses the authorized upload filename', async (context) => {
-  context.mock.method(uploadModel, 'findDownloadableObject', async () => ({
-    object_key: 'uploads/user/order/document.pdf',
-    original_filename: 'course notes.pdf',
+  context.mock.method(pool, 'query', async () => ({
+    rows: [
+      {
+        object_key: 'uploads/user/order/document.pdf',
+        original_filename: 'course notes.pdf',
+        application_id: null,
+      },
+    ],
   }));
-  const createDownloadUrl = context.mock.method(
-    r2Service,
-    'createDownloadUrl',
+  const createDownloadUrl = context.mock.fn(
     async () => 'https://storage.example/download',
   );
 
-  const result = await getDownloadUrl('upload-id', 'shop-owner-id');
+  const result = await getDownloadUrl('upload-id', 'shop-owner-id', false, {
+    storage: { createDownloadUrl },
+  });
 
   assert.equal(result, 'https://storage.example/download');
   assert.deepEqual(createDownloadUrl.mock.calls[0].arguments, [
@@ -217,29 +234,43 @@ test('download URL uses the authorized upload filename', async (context) => {
 
 test('completeUpload marks valid uploads clean without calling ClamAV when scanning is paused', async (context) => {
   const pdfBytes = Buffer.from('%PDF-1.7\nhello world');
-  context.mock.method(uploadModel, 'markUploadComplete', async () => ({
-    id: 'upload-paused-1',
-    object_key: 'uploads/u/1/doc.pdf',
-    media_type: 'application/pdf',
-    byte_size: pdfBytes.length,
-    scan_status: 'pending',
-    lifecycle_status: 'ready',
-  }));
-  context.mock.method(r2Service, 'getObjectForScanning', async () => ({
-    ContentLength: pdfBytes.length,
-    Body: Readable.from([pdfBytes]),
-  }));
-  const scanMock = context.mock.method(malwareScanner, 'scanStream', async () => {
-    throw new Error('scanStream should not run while paused');
-  });
   let recordedStatus = null;
-  context.mock.method(uploadModel, 'setScanResult', async (id, status) => {
-    recordedStatus = status;
-    return { id, scan_status: status, lifecycle_status: 'ready' };
+  context.mock.method(pool, 'query', async (sql, params) => {
+    if (sql.includes('SELECT id, object_key')) {
+      return {
+        rows: [
+          {
+            id: 'upload-paused-1',
+            object_key: 'uploads/u/1/doc.pdf',
+            media_type: 'application/pdf',
+            byte_size: pdfBytes.length,
+            scan_status: 'pending',
+            lifecycle_status: 'ready',
+          },
+        ],
+      };
+    }
+    if (sql.includes('SET scan_status = $2')) {
+      recordedStatus = params[1];
+      return {
+        rows: [{ id: params[0], scan_status: params[1], lifecycle_status: 'ready' }],
+      };
+    }
+    return { rows: [] };
+  });
+  const scanMock = context.mock.fn(async () => {
+    throw new Error('scanStream should not run while paused');
   });
 
   const result = await completeUpload('upload-paused-1', 'user-1', {
     scanEnabled: false,
+    storage: {
+      getObjectForScanning: async () => ({
+        ContentLength: pdfBytes.length,
+        Body: Readable.from([pdfBytes]),
+      }),
+    },
+    scanner: { scanStream: scanMock },
   });
   assert.equal(scanMock.mock.callCount(), 0);
   assert.equal(recordedStatus, 'clean');
@@ -252,62 +283,89 @@ test('completeUpload marks valid uploads clean without calling ClamAV when scann
 
 test('completeUpload still rejects invalid file signatures when scanning is paused', async (context) => {
   const invalidBytes = Buffer.from('not really a pdf');
-  context.mock.method(uploadModel, 'markUploadComplete', async () => ({
-    id: 'upload-invalid-1',
-    object_key: 'uploads/u/1/fake.pdf',
-    media_type: 'application/pdf',
-    byte_size: invalidBytes.length,
-    scan_status: 'pending',
-    lifecycle_status: 'ready',
-  }));
-  context.mock.method(r2Service, 'getObjectForScanning', async () => ({
-    ContentLength: invalidBytes.length,
-    Body: Readable.from([invalidBytes]),
-  }));
-  const scanMock = context.mock.method(malwareScanner, 'scanStream', async () => 'clean');
-  const deleteMock = context.mock.method(r2Service, 'deleteObject', async () => {});
-  const markDeletedMock = context.mock.method(uploadModel, 'markObjectDeleted', async () => {});
-  context.mock.method(uploadModel, 'setScanResult', async (id, status) => ({
-    id,
-    scan_status: status,
-    lifecycle_status: 'deleted',
-  }));
+  let markedDeleted = false;
+  context.mock.method(pool, 'query', async (sql, params) => {
+    if (sql.includes('SELECT id, object_key')) {
+      return {
+        rows: [
+          {
+            id: 'upload-invalid-1',
+            object_key: 'uploads/u/1/fake.pdf',
+            media_type: 'application/pdf',
+            byte_size: invalidBytes.length,
+            scan_status: 'pending',
+            lifecycle_status: 'ready',
+          },
+        ],
+      };
+    }
+    if (sql.includes('SET scan_status = $2')) {
+      return {
+        rows: [{ id: params[0], scan_status: params[1], lifecycle_status: 'deleted' }],
+      };
+    }
+    if (sql.includes('SET lifecycle_status = \'deleted\'')) {
+      markedDeleted = true;
+    }
+    return { rows: [] };
+  });
+  const scanMock = context.mock.fn(async () => 'clean');
+  const deleteMock = context.mock.fn(async () => {});
 
   const result = await completeUpload('upload-invalid-1', 'user-1', {
     scanEnabled: false,
+    storage: {
+      getObjectForScanning: async () => ({
+        ContentLength: invalidBytes.length,
+        Body: Readable.from([invalidBytes]),
+      }),
+      deleteObject: deleteMock,
+    },
+    scanner: { scanStream: scanMock },
   });
   assert.equal(scanMock.mock.callCount(), 0);
   assert.equal(deleteMock.mock.callCount(), 1);
-  assert.equal(markDeletedMock.mock.callCount(), 1);
+  assert.equal(markedDeleted, true);
   assert.equal(result.scan_status, 'rejected');
   assert.equal(result.lifecycle_status, 'deleted');
 });
 
 test('completeUpload invokes ClamAV when scanning is enabled', async (context) => {
   const pdfBytes = Buffer.from('%PDF-1.7\ninfected');
-  context.mock.method(uploadModel, 'markUploadComplete', async () => ({
-    id: 'upload-active-1',
-    object_key: 'uploads/u/1/doc.pdf',
-    media_type: 'application/pdf',
-    byte_size: pdfBytes.length,
-    scan_status: 'pending',
-    lifecycle_status: 'ready',
-  }));
-  context.mock.method(r2Service, 'getObjectForScanning', async () => ({
-    ContentLength: pdfBytes.length,
-    Body: Readable.from([pdfBytes]),
-  }));
-  const scanMock = context.mock.method(malwareScanner, 'scanStream', async () => 'infected');
-  context.mock.method(r2Service, 'deleteObject', async () => {});
-  context.mock.method(uploadModel, 'markObjectDeleted', async () => {});
-  context.mock.method(uploadModel, 'setScanResult', async (id, status) => ({
-    id,
-    scan_status: status,
-    lifecycle_status: 'deleted',
-  }));
+  context.mock.method(pool, 'query', async (sql, params) => {
+    if (sql.includes('SELECT id, object_key')) {
+      return {
+        rows: [
+          {
+            id: 'upload-active-1',
+            object_key: 'uploads/u/1/doc.pdf',
+            media_type: 'application/pdf',
+            byte_size: pdfBytes.length,
+            scan_status: 'pending',
+            lifecycle_status: 'ready',
+          },
+        ],
+      };
+    }
+    if (sql.includes('SET scan_status = $2')) {
+      return {
+        rows: [{ id: params[0], scan_status: params[1], lifecycle_status: 'deleted' }],
+      };
+    }
+    return { rows: [] };
+  });
+  const scanMock = context.mock.fn(async () => 'infected');
 
   const result = await completeUpload('upload-active-1', 'user-1', {
     scanEnabled: true,
+    storage: {
+      getObjectForScanning: async () => ({
+        ContentLength: pdfBytes.length,
+        Body: Readable.from([pdfBytes]),
+      }),
+      deleteObject: async () => {},
+    },
+    scanner: { scanStream: scanMock },
   });
   assert.equal(scanMock.mock.callCount(), 1);
   assert.equal(result.scan_status, 'rejected');
@@ -315,8 +373,8 @@ test('completeUpload invokes ClamAV when scanning is enabled', async (context) =
 
 test('GET /ready succeeds without ClamAV when malware scanning is paused', async (context) => {
   context.mock.method(pool, 'query', async () => ({ rows: [{ '?column?': 1 }] }));
-  const checkMock = context.mock.method(malwareScanner, 'checkScanner', async () => {
-    throw new Error('checkScanner should not run when paused');
+  const checkMock = context.mock.method(uploadsModule, 'checkScannerHealth', async () => {
+    throw new Error('checkScannerHealth should not run when paused');
   });
 
   const server = app.listen(0);

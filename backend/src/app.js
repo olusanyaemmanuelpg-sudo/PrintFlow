@@ -4,18 +4,19 @@ const { rateLimit } = require('express-rate-limit');
 const crypto = require('node:crypto');
 const { pool } = require('./database/pool');
 const { config, getClientOrigins } = require('./config');
-const malwareScanner = require('./services/malwareScanner');
 const { authenticate } = require('./middleware/authenticate');
 const { requireSameOrigin } = require('./middleware/requireSameOrigin');
+const adminModule = require('./modules/admin');
+const applicationsModule = require('./modules/applications');
 const authModule = require('./modules/auth');
+const ordersModule = require('./modules/orders');
+const paymentsModule = require('./modules/payments');
+const quotesModule = require('./modules/quotes');
+const ridersModule = require('./modules/riders');
+const shopsModule = require('./modules/shops');
+const uploadsModule = require('./modules/uploads');
 const usersModule = require('./modules/users');
-const shopRoutes = require('./routes/shopRoutes');
-const riderRoutes = require('./routes/riderRoutes');
-const uploadRoutes = require('./routes/uploadRoutes');
-const orderRoutes = require('./routes/orderRoutes');
-const paymentRoutes = require('./routes/paymentRoutes');
-const applicationRoutes = require('./routes/applicationRoutes');
-const adminRoutes = require('./routes/adminRoutes');
+const withdrawalsModule = require('./modules/withdrawals');
 
 const app = express();
 app.set('trust proxy', config.trustedProxyHops);
@@ -101,7 +102,7 @@ app.get('/ready', async (req, res) => {
     dependencies.scanner = 'paused';
   } else if (config.clamav.host) {
     try {
-      await malwareScanner.checkScanner();
+      await uploadsModule.checkScannerHealth();
       dependencies.scanner = 'ready';
     } catch (error) {
       dependencies.scanner = 'unavailable';
@@ -129,13 +130,34 @@ app.get('/ready', async (req, res) => {
 
 app.use('/api/v1/auth', authModule.createRoutes({ authenticate, requireSameOrigin }));
 app.use('/api/v1', usersModule.createRoutes({ authenticate }));
-app.use('/api/v1', shopRoutes);
-app.use('/api/v1', riderRoutes);
-app.use('/api/v1', uploadRoutes);
-app.use('/api/v1', orderRoutes);
-app.use('/api/v1', paymentRoutes);
-app.use('/api/v1', applicationRoutes);
-app.use('/api/v1', adminRoutes);
+app.use('/api/v1', shopsModule.createRoutes({ authenticate }));
+app.use(
+  '/api/v1',
+  ridersModule.createRoutes({
+    authenticate,
+    requireStaffPermission: adminModule.requireStaffPermission,
+  }),
+);
+app.use(
+  '/api/v1',
+  withdrawalsModule.createRoutes({
+    authenticate,
+    requireRider: ridersModule.requireRider,
+    requireShopOwner: shopsModule.requireShopOwner,
+  }),
+);
+app.use('/api/v1', uploadsModule.createRoutes({ authenticate }));
+app.use('/api/v1', quotesModule.createRoutes({ authenticate }));
+app.use('/api/v1', ordersModule.createRoutes({ authenticate }));
+app.use('/api/v1', paymentsModule.createRoutes({ authenticate }));
+app.use(
+  '/api/v1',
+  applicationsModule.createRoutes({
+    authenticate,
+    requireStaffPermission: adminModule.requireStaffPermission,
+  }),
+);
+app.use('/api/v1', adminModule.createRoutes({ authenticate }));
 
 app.use((req, res) => {
   res.status(404).json({

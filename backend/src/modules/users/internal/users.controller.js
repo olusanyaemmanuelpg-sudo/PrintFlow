@@ -6,7 +6,7 @@ const {
 const {
   invalidOtpResponse,
   providerErrorResponse,
-} = require('../../../services/phoneOtpService');
+} = require('../../otp');
 
 function getMe(req, res) {
   res.status(200).json({

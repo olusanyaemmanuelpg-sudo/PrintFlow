@@ -1,7 +1,7 @@
 const {
   invalidOtpResponse,
   providerErrorResponse,
-} = require('../../../services/phoneOtpService');
+} = require('../../otp');
 const authService = require('./auth.service');
 const {
   validateForgotPassword,
