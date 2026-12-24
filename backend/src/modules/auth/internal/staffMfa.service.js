@@ -1,7 +1,7 @@
 const crypto = require('node:crypto');
-const { pool } = require('../database/pool');
-const staffMfaModel = require('../models/staffMfaModel');
-const { getStaffMfaEncryptionKey } = require('../config');
+const { pool } = require('../../../database/pool');
+const { getStaffMfaEncryptionKey } = require('../../../config');
+const staffMfaRepository = require('./staffMfa.repository');
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const TOTP_PERIOD_SECONDS = 30;
@@ -130,11 +130,14 @@ function matchingStep(secret, code, now = Date.now(), lastUsedStep = null) {
   return null;
 }
 
+/**
+ * Verifies a staff TOTP code inside a transaction and enforces attempt lockouts.
+ */
 async function verifyCode(userId, code) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const factor = await staffMfaModel.findFactorForUpdate(client, userId);
+    const factor = await staffMfaRepository.findFactorForUpdate(client, userId);
     if (!factor) {
       await client.query('COMMIT');
       return { kind: 'not_configured' };
@@ -152,12 +155,12 @@ async function verifyCode(userId, code) {
       factor.last_used_step,
     );
     if (step === null) {
-      await staffMfaModel.incrementFailures(client, userId);
+      await staffMfaRepository.incrementFailures(client, userId);
       await client.query('COMMIT');
       return { kind: 'invalid' };
     }
 
-    await staffMfaModel.recordSuccessfulUse(client, userId, step);
+    await staffMfaRepository.recordSuccessfulUse(client, userId, step);
     await client.query('COMMIT');
     return { kind: 'verified' };
   } catch (error) {
@@ -168,12 +171,31 @@ async function verifyCode(userId, code) {
   }
 }
 
+/**
+ * Creates or replaces a staff user's encrypted TOTP enrollment inside an active transaction.
+ */
+async function enrollFactorInTransaction(
+  client,
+  { userId, email, replaceExisting = false },
+) {
+  const secret = createSecret();
+  const encryptedSecret = encryptSecret(secret);
+  if (replaceExisting) {
+    await staffMfaRepository.deleteFactorsForUser(client, userId);
+  }
+  await staffMfaRepository.createFactor(client, userId, encryptedSecret);
+  return {
+    provisioningUri: createProvisioningUri(email, secret),
+  };
+}
+
 module.exports = {
   createProvisioningUri,
   createSecret,
   createTotpCode,
   decryptSecret,
   encryptSecret,
+  enrollFactorInTransaction,
   matchingStep,
   verifyCode,
 };

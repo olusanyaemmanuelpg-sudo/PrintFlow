@@ -3,16 +3,18 @@ process.env.JWT_ACCESS_SECRET ||= Buffer.alloc(32, 1).toString('hex');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-delete process.env.ENABLE_DEMO_LOGIN;
-const disabledController = require('../../src/controllers/authController');
+const authModule = require('../../src/modules/auth');
 
-delete require.cache[require.resolve('../../src/config')];
-delete require.cache[require.resolve('../../src/controllers/authController')];
-process.env.ENABLE_DEMO_LOGIN = 'true';
+function reloadDemoLoginConfig(enabled) {
+  if (enabled) process.env.ENABLE_DEMO_LOGIN = 'true';
+  else delete process.env.ENABLE_DEMO_LOGIN;
+  delete require.cache[require.resolve('../../src/config')];
+}
+
+reloadDemoLoginConfig(true);
 
 const { pool } = require('../../src/database/pool');
 const userModel = require('../../src/models/userModel');
-const authSessionModel = require('../../src/models/authSessionModel');
 const withdrawalService = require('../../src/services/withdrawalService');
 const {
   createRiderWithdrawal,
@@ -36,21 +38,19 @@ function createMockResponse() {
   };
 }
 
-test('demo login endpoints stay disabled unless ENABLE_DEMO_LOGIN=true', async () => {
-  const listRes = createMockResponse();
-  await disabledController.getDemoAccounts({}, listRes);
-  assert.equal(listRes.statusCode, 200);
-  assert.deepEqual(listRes.body, { enabled: false, accounts: [] });
+test('demo login endpoints stay disabled unless ENABLE_DEMO_LOGIN=true', async (context) => {
+  reloadDemoLoginConfig(false);
+  context.after(() => reloadDemoLoginConfig(true));
 
-  const loginRes = createMockResponse();
-  await disabledController.demoLogin({ body: { role: 'student' } }, loginRes, (err) => {
-    throw err;
-  });
-  assert.equal(loginRes.statusCode, 404);
-  assert.equal(loginRes.body.error.code, 'DEMO_LOGIN_DISABLED');
+  assert.deepEqual(authModule.getDemoAccounts(), { enabled: false, accounts: [] });
+  assert.deepEqual(
+    await authModule.loginDemoAccount({ role: 'student', userAgent: '' }),
+    { kind: 'demo_disabled' },
+  );
 });
 
 test('demo login endpoints list demo accounts, reject staff/unverified users, and issue sessions when enabled', async (context) => {
+  reloadDemoLoginConfig(true);
   const server = app.listen(0);
   context.after(() => new Promise((resolve) => server.close(resolve)));
   await new Promise((resolve) => server.once('listening', resolve));
@@ -103,7 +103,6 @@ test('demo login endpoints list demo accounts, reject staff/unverified users, an
     },
     release() {},
   }));
-  context.mock.method(authSessionModel, 'createWithRefreshToken', async () => ({}));
 
   const okAttempt = await fetch(`${baseUrl}/auth/demo-login`, {
     method: 'POST',

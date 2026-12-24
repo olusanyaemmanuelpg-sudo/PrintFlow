@@ -1,4 +1,4 @@
-const { pool } = require('../database/pool');
+const { pool } = require('../../../database/pool');
 
 async function createWithRefreshToken(
   client,
@@ -24,10 +24,9 @@ async function findRefreshTokenForUpdate(client, tokenHash) {
   const result = await client.query(
     `SELECT rt.id AS token_id, rt.expires_at AS token_expires_at, rt.used_at,
             s.id AS session_id, s.user_id, s.expires_at AS session_expires_at,
-            s.revoked_at, s.mfa_verified_at, u.phone_verified_at
+            s.revoked_at, s.mfa_verified_at
        FROM refresh_tokens rt
        JOIN auth_sessions s ON s.id = rt.session_id
-       JOIN users u ON u.id = s.user_id
       WHERE rt.token_hash = $1
       FOR UPDATE OF rt, s`,
     [tokenHash],

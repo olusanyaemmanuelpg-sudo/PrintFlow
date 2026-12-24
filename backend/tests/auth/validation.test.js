@@ -5,16 +5,20 @@ const {
   normalizeEmail,
   normalizeMatricNumber,
   normalizeNigerianPhone,
+  validatePassword,
+} = require('../../src/shared/validation');
+const {
   validateForgotPassword,
   validateLogin,
-  validatePassword,
-  validatePendingPhoneVerification,
+  validatePasswordReset,
   validatePhoneResend,
   validatePhoneVerification,
-  validatePasswordReset,
-  validateProfileUpdate,
   validateRegistration,
-} = require('../../src/auth/validation');
+} = require('../../src/modules/auth');
+const {
+  validatePendingPhoneVerification,
+  validateProfileUpdate,
+} = require('../../src/modules/users');
 
 test('validates email, Nigerian phone, and matric number formats', () => {
   assert.equal(normalizeEmail('  Student@Example.edu  '), 'student@example.edu');

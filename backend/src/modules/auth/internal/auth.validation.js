@@ -1,15 +1,10 @@
 const {
-  hashToken,
   isOtp,
   normalizeEmail,
   normalizeMatricNumber,
   normalizeNigerianPhone,
   validatePassword,
-} = require('../shared/validation');
-const {
-  validatePendingPhoneVerification,
-  validateProfileUpdate,
-} = require('../modules/users');
+} = require('../../../shared/validation');
 
 function validateRegistration(body) {
   const fullName =
@@ -72,18 +67,10 @@ function validatePasswordReset(body) {
 }
 
 module.exports = {
-  hashToken,
-  isOtp,
-  normalizeEmail,
-  normalizeMatricNumber,
-  normalizeNigerianPhone,
   validateForgotPassword,
   validateLogin,
-  validatePassword,
   validatePasswordReset,
-  validatePendingPhoneVerification,
   validatePhoneResend,
   validatePhoneVerification,
-  validateProfileUpdate,
   validateRegistration,
 };

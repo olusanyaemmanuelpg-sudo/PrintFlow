@@ -220,6 +220,14 @@ async function markPhoneVerified(client, userId, phone) {
   return result.rows[0] || null;
 }
 
+async function findPhoneVerificationById(queryable, userId) {
+  const result = await queryable.query(
+    'SELECT phone_verified_at FROM users WHERE id = $1',
+    [userId],
+  );
+  return result.rows[0] || null;
+}
+
 async function updatePassword(client, userId, passwordHash) {
   await client.query(
     'UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1',
@@ -237,6 +245,7 @@ module.exports = {
   phoneIsInUse,
   findCredentialsByEmail,
   findPasswordResetCandidateByEmail,
+  findPhoneVerificationById,
   setPendingPhone,
   updateFullName,
   updatePassword,

@@ -18,6 +18,7 @@ module.exports = {
   findByPhoneForUpdate: usersService.findByPhoneForUpdate,
   findPasswordResetCandidateByEmail:
     usersService.findPasswordResetCandidateByEmail,
+  getPhoneVerificationStatus: usersService.getPhoneVerificationStatus,
   markPhoneVerified: usersService.markPhoneVerified,
   updatePassword: usersService.updatePassword,
   validatePendingPhoneVerification:

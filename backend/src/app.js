@@ -6,7 +6,8 @@ const { pool } = require('./database/pool');
 const { config, getClientOrigins } = require('./config');
 const malwareScanner = require('./services/malwareScanner');
 const { authenticate } = require('./middleware/authenticate');
-const authRoutes = require('./routes/authRoutes');
+const { requireSameOrigin } = require('./middleware/requireSameOrigin');
+const authModule = require('./modules/auth');
 const usersModule = require('./modules/users');
 const shopRoutes = require('./routes/shopRoutes');
 const riderRoutes = require('./routes/riderRoutes');
@@ -126,7 +127,7 @@ app.get('/ready', async (req, res) => {
   });
 });
 
-app.use('/api/v1/auth', authRoutes);
+app.use('/api/v1/auth', authModule.createRoutes({ authenticate, requireSameOrigin }));
 app.use('/api/v1', usersModule.createRoutes({ authenticate }));
 app.use('/api/v1', shopRoutes);
 app.use('/api/v1', riderRoutes);

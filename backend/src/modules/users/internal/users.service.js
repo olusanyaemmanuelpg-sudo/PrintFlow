@@ -158,6 +158,10 @@ function markPhoneVerified(client, userId, phone) {
   return usersRepository.markPhoneVerified(client, userId, phone);
 }
 
+function getPhoneVerificationStatus(userId, { tx } = {}) {
+  return usersRepository.findPhoneVerificationById(tx || pool, userId);
+}
+
 function updatePassword(client, userId, passwordHash) {
   return usersRepository.updatePassword(client, userId, passwordHash);
 }
@@ -168,6 +172,7 @@ module.exports = {
   findByPhoneForUpdate,
   findCredentialsByEmail,
   findPasswordResetCandidateByEmail,
+  getPhoneVerificationStatus,
   listUsersForStaff,
   markPhoneVerified,
   toUserProfile,

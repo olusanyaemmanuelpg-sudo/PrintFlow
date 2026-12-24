@@ -40,8 +40,15 @@ async function createFactor(client, userId, secretCiphertext) {
   );
 }
 
+async function deleteFactorsForUser(client, userId) {
+  await client.query('DELETE FROM staff_mfa_factors WHERE user_id = $1', [
+    userId,
+  ]);
+}
+
 module.exports = {
   createFactor,
+  deleteFactorsForUser,
   findFactorForUpdate,
   incrementFailures,
   recordSuccessfulUse,

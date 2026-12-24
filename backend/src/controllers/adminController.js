@@ -3,7 +3,7 @@ const adminModel = require('../models/adminModel');
 const staffModel = require('../models/staffModel');
 const staffService = require('../services/staffService');
 const withdrawalService = require('../services/withdrawalService');
-const { normalizeEmail } = require('../auth/validation');
+const { normalizeEmail } = require('../shared/validation');
 const { getClientOrigin } = require('../config');
 
 const USER_ROLES = new Set(['student', 'rider', 'shop_owner', 'staff']);

@@ -2,13 +2,8 @@ require('dotenv').config();
 
 const bcrypt = require('bcrypt');
 const { pool } = require('./pool');
-const { normalizeEmail, validatePassword } = require('../auth/validation');
-const staffMfaModel = require('../models/staffMfaModel');
-const {
-  createProvisioningUri,
-  createSecret,
-  encryptSecret,
-} = require('../services/staffMfaService');
+const { normalizeEmail, validatePassword } = require('../shared/validation');
+const authModule = require('../modules/auth');
 
 const BCRYPT_ROUNDS = 12;
 
@@ -24,8 +19,6 @@ async function provisionStaff() {
   const passwordError = validatePassword(password);
   if (passwordError) throw new Error(`STAFF_PASSWORD: ${passwordError}`);
 
-  const secret = createSecret();
-  const secretCiphertext = encryptSecret(secret);
   const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
   const client = await pool.connect();
 
@@ -54,12 +47,15 @@ async function provisionStaff() {
        ON CONFLICT (user_id) DO NOTHING`,
       [userId],
     );
-    await staffMfaModel.createFactor(client, userId, secretCiphertext);
+    const { provisioningUri } = await authModule.enrollMfaFactorInTransaction(
+      client,
+      { userId, email },
+    );
     await client.query('COMMIT');
     console.log(`Provisioned staff account ${email}.`);
     console.log(
       'Authenticator enrollment URI (deliver securely):',
-      createProvisioningUri(email, secret),
+      provisioningUri,
     );
   } catch (error) {
     await client.query('ROLLBACK');

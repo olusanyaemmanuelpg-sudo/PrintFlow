@@ -1,13 +1,7 @@
 const crypto = require('node:crypto');
 const { pool } = require('../database/pool');
-const authSessionModel = require('../models/authSessionModel');
-const staffMfaModel = require('../models/staffMfaModel');
+const authModule = require('../modules/auth');
 const staffModel = require('../models/staffModel');
-const {
-  createProvisioningUri,
-  createSecret,
-  encryptSecret,
-} = require('./staffMfaService');
 
 const STAFF_ROLES = new Set(['administrator', 'reviewer', 'support']);
 
@@ -59,8 +53,6 @@ async function createInvitation({ email, staffRole, inviterId }) {
 }
 
 async function acceptInvitation({ token, userId, email }) {
-  const secret = createSecret();
-  const encryptedSecret = encryptSecret(secret);
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -87,8 +79,11 @@ async function acceptInvitation({ token, userId, email }) {
       staffRole: invitation.staff_role,
       grantedBy: invitation.invited_by,
     });
-    await staffMfaModel.createFactor(client, userId, encryptedSecret);
-    await authSessionModel.revokeAllForUserInTransaction(client, userId);
+    const { provisioningUri } = await authModule.enrollMfaFactorInTransaction(
+      client,
+      { userId, email },
+    );
+    await authModule.revokeAllSessionsForUserInTransaction(client, userId);
     await staffModel.markInvitationRedeemed(client, invitation.id);
     await staffModel.recordInvitationAcceptance(client, {
       actorUserId: userId,
@@ -99,7 +94,7 @@ async function acceptInvitation({ token, userId, email }) {
     return {
       kind: 'accepted',
       staffRole: invitation.staff_role,
-      provisioningUri: createProvisioningUri(email, secret),
+      provisioningUri,
     };
   } catch (error) {
     await client.query('ROLLBACK');
@@ -119,16 +114,11 @@ async function resetStaffMfa({ email, actorUserId }) {
       return { kind: 'staff_not_found' };
     }
 
-    const secret = createSecret();
-    await client.query('DELETE FROM staff_mfa_factors WHERE user_id = $1', [
-      target.id,
-    ]);
-    await staffMfaModel.createFactor(
+    const { provisioningUri } = await authModule.enrollMfaFactorInTransaction(
       client,
-      target.id,
-      encryptSecret(secret),
+      { userId: target.id, email: target.email, replaceExisting: true },
     );
-    await authSessionModel.revokeAllForUserInTransaction(client, target.id);
+    await authModule.revokeAllSessionsForUserInTransaction(client, target.id);
     await staffModel.recordMfaReset(client, {
       actorUserId,
       targetUserId: target.id,
@@ -137,7 +127,7 @@ async function resetStaffMfa({ email, actorUserId }) {
     return {
       kind: 'reset',
       email: target.email,
-      provisioningUri: createProvisioningUri(target.email, secret),
+      provisioningUri,
     };
   } catch (error) {
     await client.query('ROLLBACK');

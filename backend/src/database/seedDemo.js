@@ -7,7 +7,7 @@ const {
   normalizeMatricNumber,
   normalizeNigerianPhone,
   validatePassword,
-} = require('../auth/validation');
+} = require('../shared/validation');
 
 const BCRYPT_ROUNDS = 12;
 
