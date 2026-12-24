@@ -5,8 +5,9 @@ const crypto = require('node:crypto');
 const { pool } = require('./database/pool');
 const { config, getClientOrigins } = require('./config');
 const malwareScanner = require('./services/malwareScanner');
+const { authenticate } = require('./middleware/authenticate');
 const authRoutes = require('./routes/authRoutes');
-const userRoutes = require('./routes/userRoutes');
+const usersModule = require('./modules/users');
 const shopRoutes = require('./routes/shopRoutes');
 const riderRoutes = require('./routes/riderRoutes');
 const uploadRoutes = require('./routes/uploadRoutes');
@@ -126,7 +127,7 @@ app.get('/ready', async (req, res) => {
 });
 
 app.use('/api/v1/auth', authRoutes);
-app.use('/api/v1', userRoutes);
+app.use('/api/v1', usersModule.createRoutes({ authenticate }));
 app.use('/api/v1', shopRoutes);
 app.use('/api/v1', riderRoutes);
 app.use('/api/v1', uploadRoutes);

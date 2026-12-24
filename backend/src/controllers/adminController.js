@@ -1,4 +1,4 @@
-const userModel = require('../models/userModel');
+const usersModule = require('../modules/users');
 const adminModel = require('../models/adminModel');
 const staffModel = require('../models/staffModel');
 const staffService = require('../services/staffService');
@@ -99,7 +99,7 @@ async function listUsers(req, res, next) {
     });
   }
   try {
-    const result = await userModel.listUsersForStaff({
+    const result = await usersModule.listUsersForStaff({
       search,
       role,
       ...pagination,

@@ -1,6 +1,6 @@
 const jwt = require('jsonwebtoken');
 const { getJwtAccessSecret } = require('../config');
-const userModel = require('../models/userModel');
+const usersModule = require('../modules/users');
 
 async function authenticate(req, res, next) {
   const authorization = req.get('authorization') || '';
@@ -30,7 +30,7 @@ async function authenticate(req, res, next) {
   }
 
   try {
-    const user = await userModel.findAuthenticatedUser(claims.sid, claims.sub);
+    const user = await usersModule.findAuthenticatedUser(claims.sid, claims.sub);
 
     if (!user) {
       return res.status(401).json({

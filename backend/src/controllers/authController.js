@@ -3,7 +3,7 @@ const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { pool } = require('../database/pool');
 const { config, getJwtAccessSecret } = require('../config');
-const userModel = require('../models/userModel');
+const usersModule = require('../modules/users');
 const authSessionModel = require('../models/authSessionModel');
 const otpChallengeModel = require('../models/otpChallengeModel');
 const staffMfaService = require('../services/staffMfaService');
@@ -105,7 +105,7 @@ async function register(req, res, next) {
 
     try {
       await client.query('BEGIN');
-      user = await userModel.createOrFindPending(client, {
+      user = await usersModule.createOrFindPending(client, {
         fullName,
         email,
         phone,
@@ -154,7 +154,7 @@ async function verifyPhone(req, res, next) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const user = await userModel.findByPhoneForUpdate(client, phone);
+      const user = await usersModule.findByPhoneForUpdate(client, phone);
       if (!user || user.phone_verified_at) {
         await client.query('COMMIT');
         return invalidOtpResponse(res);
@@ -169,7 +169,7 @@ async function verifyPhone(req, res, next) {
         await client.query('COMMIT');
         return invalidOtpResponse(res, verification.code);
       }
-      await userModel.markPhoneVerified(client, user.id, phone);
+      await usersModule.markPhoneVerified(client, user.id, phone);
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK');
@@ -201,7 +201,7 @@ async function resendPhoneVerification(req, res, next) {
 
     try {
       await client.query('BEGIN');
-      user = await userModel.findByPhoneForUpdate(client, phone);
+      user = await usersModule.findByPhoneForUpdate(client, phone);
       if (user && !user.phone_verified_at) {
         challenge = await otpChallengeModel.createPending(client, {
           userId: user.id,
@@ -240,7 +240,7 @@ async function login(req, res, next) {
   const { email, password } = validation.value;
 
   try {
-    const user = await userModel.findCredentialsByEmail(email);
+    const user = await usersModule.findCredentialsByEmail(email);
     const passwordHash = user?.password_hash || (await dummyPasswordHash);
     const passwordMatches = await bcrypt.compare(password, passwordHash);
 
@@ -464,7 +464,7 @@ async function resetPassword(req, res, next) {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const user = await userModel.findPasswordResetCandidateByEmail(
+      const user = await usersModule.findPasswordResetCandidateByEmail(
         client,
         email,
       );
@@ -482,7 +482,7 @@ async function resetPassword(req, res, next) {
         await client.query('COMMIT');
         return invalidOtpResponse(res, verification.code);
       }
-      await userModel.updatePassword(client, user.id, passwordHash);
+      await usersModule.updatePassword(client, user.id, passwordHash);
       await authSessionModel.revokeAllForUserInTransaction(client, user.id);
       await client.query('COMMIT');
     } catch (error) {
@@ -515,7 +515,7 @@ async function forgotPassword(req, res, next) {
 
   try {
     await client.query('BEGIN');
-    user = await userModel.findPasswordResetCandidateByEmail(client, email);
+    user = await usersModule.findPasswordResetCandidateByEmail(client, email);
     if (user) {
       challenge = await otpChallengeModel.createPending(client, {
         userId: user.id,
@@ -578,7 +578,7 @@ async function demoLogin(req, res, next) {
   }
 
   try {
-    const user = await userModel.findCredentialsByEmail(email);
+    const user = await usersModule.findCredentialsByEmail(email);
     if (!user || !user.phone_verified_at || user.roles?.includes('staff')) {
       return res.status(404).json({
         error: {

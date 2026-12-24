@@ -2,6 +2,10 @@ const { pool } = require('../database/pool');
 const otpChallengeModel = require('../models/otpChallengeModel');
 const { messageCentralService } = require('./messageCentralService');
 
+async function createPendingChallenge(client, params) {
+  return otpChallengeModel.createPending(client, params);
+}
+
 async function deliverOtpChallenge(challenge, phone) {
   try {
     const providerChallenge = await messageCentralService.sendOtp(phone);
@@ -94,6 +98,7 @@ function invalidOtpResponse(res, code = 'INVALID_OTP') {
 }
 
 module.exports = {
+  createPendingChallenge,
   deliverOtpChallenge,
   invalidOtpResponse,
   providerErrorResponse,
