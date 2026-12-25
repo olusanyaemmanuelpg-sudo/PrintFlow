@@ -296,6 +296,49 @@ async function findTrackingForOrder(orderId, ownerId) {
   };
 }
 
+async function listNotifications(userId) {
+  const [notifications, unreadCount] = await Promise.all([
+    pool.query(
+      `SELECT id, order_id, title, body, created_at, read_at
+       FROM user_notifications
+       WHERE user_id = $1
+       ORDER BY created_at DESC
+       LIMIT 50`,
+      [userId],
+    ),
+    pool.query(
+      `SELECT COUNT(*)::integer AS count
+       FROM user_notifications
+       WHERE user_id = $1 AND read_at IS NULL`,
+      [userId],
+    ),
+  ]);
+  return {
+    notifications: notifications.rows,
+    unreadCount: unreadCount.rows[0].count,
+  };
+}
+
+async function markNotificationRead(notificationId, userId) {
+  const result = await pool.query(
+    `UPDATE user_notifications
+     SET read_at = COALESCE(read_at, now())
+     WHERE id = $1 AND user_id = $2
+     RETURNING id, order_id, title, body, created_at, read_at`,
+    [notificationId, userId],
+  );
+  return result.rows[0] || null;
+}
+
+async function markAllNotificationsRead(userId) {
+  await pool.query(
+    `UPDATE user_notifications
+     SET read_at = now()
+     WHERE user_id = $1 AND read_at IS NULL`,
+    [userId],
+  );
+}
+
 module.exports = {
   createSupportReport,
   findDeliveryJobForOrder,
@@ -311,7 +354,10 @@ module.exports = {
   linkIdempotencyRecord,
   listOrderEvents,
   listOrdersForUser,
+  listNotifications,
   listSupportReports,
+  markAllNotificationsRead,
+  markNotificationRead,
   markOrderPaid,
   markOrderPaymentFailedIfNoActive,
   markOrderPaymentPending,

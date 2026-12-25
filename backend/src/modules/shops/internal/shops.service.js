@@ -138,6 +138,10 @@ function setAvailability(shopId, status) {
   return shopsRepository.setAvailability(shopId, status);
 }
 
+function updateShopProfile(payload) {
+  return shopsRepository.updateShopProfile(payload);
+}
+
 function listShopOrders(shopId) {
   return shopsRepository.listOrders(shopId);
 }
@@ -186,6 +190,7 @@ module.exports = {
   setAvailability,
   transitionOrder,
   updatePrices,
+  updateShopProfile,
   updateShopApproval,
   verifyShopOpenForOrder,
 };

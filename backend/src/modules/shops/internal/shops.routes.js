@@ -8,6 +8,7 @@ const {
   listShops,
   transitionShopOrder,
   updateShopAvailability,
+  updateShopProfile,
   updateShopPrices,
 } = require('./shops.controller');
 const {
@@ -25,6 +26,7 @@ function createShopsRoutes({ authenticate }) {
   router.get('/shops/me', authenticate, requireShopOwnerRole, listMyShops);
   router.get('/shops/:shopId', getShop);
   router.get('/shops/:shopId/prices', getShopPrices);
+  router.patch('/shops/:shopId/profile', authenticate, requireShopOwner, updateShopProfile);
   router.put('/shops/:shopId/prices', authenticate, requireShopOwner, updateShopPrices);
   router.patch('/shops/:shopId/availability', authenticate, requireShopOwner, updateShopAvailability);
   router.get('/shops/:shopId/orders', authenticate, requireShopOwner, listShopOrders);

@@ -11,6 +11,7 @@ import Apply from './pages/Apply.jsx';
 import StaffLogin from './pages/StaffLogin.jsx';
 import Admin from './pages/Admin.jsx';
 import { ForgotPassword, ResetPassword } from './pages/PasswordRecovery.jsx';
+import Shop from './pages/Shop.jsx';
 import {
   apiRequest,
   refreshAccessToken,
@@ -78,9 +79,13 @@ const routeFromHash = () => {
   const [hashRoute, query = ''] = (location.hash || '#home')
     .slice(1)
     .split('?');
-  const orderId = new URLSearchParams(query).get('orderId');
+  const params = new URLSearchParams(query);
+  const orderId = params.get('orderId');
+  const shopId = params.get('id');
   return hashRoute === 'ticket' && orderId
     ? `ticket:${orderId}`
+    : hashRoute === 'shop' && shopId
+      ? `shop:${shopId}`
     : hashRoute || 'home';
 };
 
@@ -132,9 +137,16 @@ function App() {
         .slice(1)
         .split('?');
       const orderId = new URLSearchParams(query).get('orderId');
+      const shopId = new URLSearchParams(query).get('id');
       let v = hashRoute || 'home';
       if (!authReady) {
-        setRoute(v === 'ticket' && orderId ? `ticket:${orderId}` : v);
+        setRoute(
+          v === 'ticket' && orderId
+            ? `ticket:${orderId}`
+            : v === 'shop' && shopId
+              ? `shop:${shopId}`
+              : v,
+        );
         return;
       }
       if (PROTECTED_ROUTES.includes(v) && !user) {
@@ -156,6 +168,7 @@ function App() {
           'home',
           'order',
           'ticket',
+          'shop',
           'vendor',
           'rider',
           'login',
@@ -172,6 +185,7 @@ function App() {
       if (v === 'ticket' && orderId) {
         v = `ticket:${orderId}`;
       }
+      if (v === 'shop' && shopId) v = `shop:${shopId}`;
       setRoute(v);
       window.scrollTo(0, 0);
     };
@@ -224,8 +238,13 @@ function App() {
     ['order', '🖨️', 'Order'],
     ['ticket', '🎫', 'Ticket'],
   ];
-  const currentRoute = route.startsWith('ticket:') ? 'ticket' : route;
+  const currentRoute = route.startsWith('ticket:')
+    ? 'ticket'
+    : route.startsWith('shop:')
+      ? 'shop'
+      : route;
   const ticketOrderId = route.startsWith('ticket:') ? route.slice(7) : '';
+  const shopId = route.startsWith('shop:') ? route.slice(5) : '';
   const waitingForSession =
     !authReady && (PROTECTED_ROUTES.includes(currentRoute) || currentRoute === 'admin');
   return (
@@ -291,6 +310,7 @@ function App() {
               {currentRoute === 'ticket' && user && (
                 <Ticket key={ticketOrderId} orderId={ticketOrderId} />
               )}
+              {currentRoute === 'shop' && <Shop key={shopId} shopId={shopId} />}
               {route === 'vendor' && user && <Vendor />}
               {route === 'rider' && user && (
                 <Rider userName={user?.fullName?.split(' ')[0]} />

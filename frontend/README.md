@@ -19,6 +19,22 @@ ClamAV malware scanning is paused by default (`MALWARE_SCAN_ENABLED=false`)
 and can be re-enabled in the backend environment. Schedule the backend's
 `npm run db:cleanup-uploads` at least daily.
 
+Signed-in users can review and mark order-status notifications as read from
+their account page. The account page refreshes its feed every 30 seconds while
+open; browser or email push delivery is not configured.
+
+Students can opt in to nearby-shop sorting from the order form. Their GPS
+coordinates are used only in the browser and are not sent to or stored by the
+API. Shop owners can set a shop pin from their current device or enter
+coordinates manually; those shop coordinates are public so distance sorting
+works. Rider location sharing remains separately consent-based and is limited
+to active deliveries.
+
+Approved shop owners can edit a public shop page's search title and description.
+Billing/paid entitlements are not connected. Shop profile metadata updates in
+the client-rendered app; search and social crawlers may need server-side
+rendering or prerendered routes for reliable indexing and link previews.
+
 Payment/checkout, QR tickets, admin order/analytics views, and staff support
 handling are not implemented. The admin user directory is live. Orders are
 explicitly unpaid and shops must not begin fulfillment. Ticket tracking uses

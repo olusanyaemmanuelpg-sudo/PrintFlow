@@ -290,6 +290,18 @@ async function listOrderEvents(orderId, userId) {
   return ordersRepository.listOrderEvents(orderId, userId);
 }
 
+async function listNotifications(userId) {
+  return ordersRepository.listNotifications(userId);
+}
+
+async function markNotificationRead(notificationId, userId) {
+  return ordersRepository.markNotificationRead(notificationId, userId);
+}
+
+async function markAllNotificationsRead(userId) {
+  return ordersRepository.markAllNotificationsRead(userId);
+}
+
 module.exports = {
   createOrder,
   createSupportReport,
@@ -298,7 +310,10 @@ module.exports = {
   getTrackingForOrder,
   listOrderEvents,
   listOrdersForUser,
+  listNotifications,
   listSupportReports,
+  markAllNotificationsRead,
+  markNotificationRead,
   markOrderPaidAndRecordEvent,
   markOrderPaymentFailedIfNoActive,
   markOrderPaymentPending,

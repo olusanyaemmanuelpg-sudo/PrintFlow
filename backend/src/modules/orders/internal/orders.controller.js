@@ -198,6 +198,51 @@ async function listOrderEvents(req, res, next) {
   }
 }
 
+async function listNotifications(req, res, next) {
+  try {
+    const { notifications, unreadCount } = await ordersService.listNotifications(
+      req.authUser.id,
+    );
+    return res.json({
+      notifications,
+      unread_count: unreadCount,
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function markNotificationRead(req, res, next) {
+  if (!UUID_PATTERN.test(req.params.notificationId || '')) {
+    return res.status(400).json({
+      error: { code: 'INVALID_NOTIFICATION_ID', message: 'Notification ID is invalid.' },
+    });
+  }
+  try {
+    const notification = await ordersService.markNotificationRead(
+      req.params.notificationId,
+      req.authUser.id,
+    );
+    if (!notification) {
+      return res.status(404).json({
+        error: { code: 'NOTIFICATION_NOT_FOUND', message: 'Notification not found.' },
+      });
+    }
+    return res.json({ notification });
+  } catch (error) {
+    return next(error);
+  }
+}
+
+async function markAllNotificationsRead(req, res, next) {
+  try {
+    await ordersService.markAllNotificationsRead(req.authUser.id);
+    return res.status(204).end();
+  } catch (error) {
+    return next(error);
+  }
+}
+
 module.exports = {
   createOrder,
   createSupportReport,
@@ -205,5 +250,8 @@ module.exports = {
   getOrderTracking,
   listOrderEvents,
   listOrders,
+  listNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
   listSupportReports,
 };

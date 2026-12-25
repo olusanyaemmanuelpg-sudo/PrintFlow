@@ -3,7 +3,7 @@ const { pool } = require('../../../database/pool');
 async function listApprovedShops() {
   const result = await pool.query(`
     SELECT id, name, address, phone, rating_sum, rating_count,
-           availability_status
+           availability_status, latitude, longitude, seo_title, seo_description
     FROM shops
     WHERE approval_status = 'approved'
     ORDER BY name
@@ -14,7 +14,8 @@ async function listApprovedShops() {
 async function listManagedShops(userId) {
   const result = await pool.query(
     `SELECT DISTINCT s.id, s.name, s.address, s.phone,
-            s.approval_status, s.availability_status
+           s.approval_status, s.availability_status, s.latitude, s.longitude,
+           s.seo_title, s.seo_description
      FROM shops s
      LEFT JOIN shop_members sm
        ON sm.shop_id = s.id AND sm.user_id = $1 AND sm.revoked_at IS NULL
@@ -28,7 +29,7 @@ async function listManagedShops(userId) {
 async function findApprovedShop(shopId) {
   const result = await pool.query(
     `SELECT id, name, address, phone, rating_sum, rating_count,
-            availability_status
+            availability_status, latitude, longitude, seo_title, seo_description
      FROM shops
      WHERE id = $1 AND approval_status = 'approved'`,
     [shopId],
@@ -134,6 +135,39 @@ async function setAvailability(shopId, status) {
     'UPDATE shops SET availability_status = $2, updated_at = now() WHERE id = $1',
     [shopId, status],
   );
+}
+
+async function updateShopProfile({
+  shopId,
+  hasSeoTitle,
+  seoTitle,
+  hasSeoDescription,
+  seoDescription,
+  hasLocation,
+  latitude,
+  longitude,
+}) {
+  const result = await pool.query(
+    `UPDATE shops
+     SET seo_title = CASE WHEN $2 THEN $3 ELSE seo_title END,
+         seo_description = CASE WHEN $4 THEN $5 ELSE seo_description END,
+         latitude = CASE WHEN $6 THEN $7 ELSE latitude END,
+         longitude = CASE WHEN $6 THEN $8 ELSE longitude END,
+         updated_at = now()
+     WHERE id = $1
+     RETURNING id, name, address, latitude, longitude, seo_title, seo_description`,
+    [
+      shopId,
+      hasSeoTitle,
+      seoTitle,
+      hasSeoDescription,
+      seoDescription,
+      hasLocation,
+      latitude,
+      longitude,
+    ],
+  );
+  return result.rows[0] || null;
 }
 
 async function createPendingShop(client, { ownerUserId, name, address, phone }) {
@@ -287,5 +321,6 @@ module.exports = {
   lockShopForShare,
   setAvailability,
   updateOrderStatus,
+  updateShopProfile,
   updateShopApproval,
 };

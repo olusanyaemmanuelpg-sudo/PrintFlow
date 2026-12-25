@@ -45,6 +45,11 @@ export function Vendor() {
   const [downloadingOrder, setDownloadingOrder] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [seoTitle, setSeoTitle] = useState('');
+  const [seoDescription, setSeoDescription] = useState('');
+  const [latitude, setLatitude] = useState('');
+  const [longitude, setLongitude] = useState('');
 
   const loadShopData = useCallback(async () => {
     const result = await apiRequest('/shops/me');
@@ -60,6 +65,10 @@ export function Vendor() {
     }
     setShop(approvedShop);
     setAvailability(approvedShop.availability_status);
+    setSeoTitle(approvedShop.seo_title || '');
+    setSeoDescription(approvedShop.seo_description || '');
+    setLatitude(approvedShop.latitude == null ? '' : String(approvedShop.latitude));
+    setLongitude(approvedShop.longitude == null ? '' : String(approvedShop.longitude));
     const [orderRes, priceRes, dashboardRes, withdrawalRes] = await Promise.allSettled([
       apiRequest(`/shops/${encodeURIComponent(approvedShop.id)}/orders`),
       apiRequest(`/shops/${encodeURIComponent(approvedShop.id)}/prices`),
@@ -155,6 +164,81 @@ export function Vendor() {
     } finally {
       setSaving(false);
     }
+  };
+
+  const saveShopProfile = async (event) => {
+    event.preventDefault();
+    if (!shop) return;
+    const hasLatitude = latitude.trim() !== '';
+    const hasLongitude = longitude.trim() !== '';
+    if (hasLatitude !== hasLongitude) {
+      setError('Enter both coordinates, or clear both fields.');
+      return;
+    }
+    const coordinates = hasLatitude
+      ? { latitude: Number(latitude), longitude: Number(longitude) }
+      : { latitude: null, longitude: null };
+    if (
+      hasLatitude &&
+      (!Number.isFinite(coordinates.latitude) ||
+        !Number.isFinite(coordinates.longitude) ||
+        coordinates.latitude < -90 ||
+        coordinates.latitude > 90 ||
+        coordinates.longitude < -180 ||
+        coordinates.longitude > 180)
+    ) {
+      setError('Enter valid latitude and longitude coordinates.');
+      return;
+    }
+    setError('');
+    setNotice('');
+    setProfileSaving(true);
+    try {
+      const result = await apiRequest(
+        `/shops/${encodeURIComponent(shop.id)}/profile`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({
+            seo_title: seoTitle,
+            seo_description: seoDescription,
+            ...coordinates,
+          }),
+        },
+      );
+      setShop((current) => ({ ...current, ...result.shop }));
+      setNotice('Public shop profile saved.');
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : 'Could not save your public shop profile.',
+      );
+    } finally {
+      setProfileSaving(false);
+    }
+  };
+
+  const captureShopLocation = () => {
+    setError('');
+    if (!navigator.geolocation) {
+      setError('Location services are not available in this browser.');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        setLatitude(String(coords.latitude));
+        setLongitude(String(coords.longitude));
+        setNotice('Location captured. Save your profile to publish this shop pin.');
+      },
+      (locationError) => {
+        setError(
+          locationError.code === locationError.PERMISSION_DENIED
+            ? 'Allow location access to capture this shop’s pin.'
+            : 'Could not get this device’s location. Enter coordinates manually.',
+        );
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
+    );
   };
 
   const updateOrderStatus = async (order, status, reason) => {
@@ -382,6 +466,67 @@ export function Vendor() {
               </button>
             </form>
           </div>
+
+          <form className="card role" onSubmit={saveShopProfile}>
+            <h3>Public shop profile &amp; SEO</h3>
+            <p className="mute">
+              Add searchable page details and a location pin. Premium billing is not enabled yet.
+            </p>
+            <div className="pi">
+              <label htmlFor="shop-seo-title">Search title (up to 70 characters)</label>
+              <input
+                id="shop-seo-title"
+                maxLength={70}
+                value={seoTitle}
+                onChange={(event) => setSeoTitle(event.target.value)}
+              />
+            </div>
+            <div className="pi">
+              <label htmlFor="shop-seo-description">Search description (up to 160 characters)</label>
+              <textarea
+                id="shop-seo-description"
+                maxLength={160}
+                rows={3}
+                value={seoDescription}
+                onChange={(event) => setSeoDescription(event.target.value)}
+              />
+            </div>
+            <div className="pi">
+              <label htmlFor="shop-latitude">Latitude</label>
+              <input
+                id="shop-latitude"
+                type="number"
+                min="-90"
+                max="90"
+                step="any"
+                value={latitude}
+                onChange={(event) => setLatitude(event.target.value)}
+              />
+            </div>
+            <div className="pi">
+              <label htmlFor="shop-longitude">Longitude</label>
+              <input
+                id="shop-longitude"
+                type="number"
+                min="-180"
+                max="180"
+                step="any"
+                value={longitude}
+                onChange={(event) => setLongitude(event.target.value)}
+              />
+            </div>
+            <div className="row">
+              <button type="button" className="btn ghost" onClick={captureShopLocation}>
+                Use this device’s location
+              </button>
+              <button type="submit" className="btn" disabled={profileSaving}>
+                {profileSaving ? 'Saving…' : 'Save public profile'}
+              </button>
+              <a className="btn ghost" href={`#shop?id=${encodeURIComponent(shop.id)}`}>
+                Preview public page
+              </a>
+            </div>
+          </form>
 
           <div className="vend-extra">
             <WithdrawalSection

@@ -6,6 +6,9 @@ const {
   getOrderTracking,
   listOrderEvents,
   listOrders,
+  listNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
   listSupportReports,
 } = require('./orders.controller');
 
@@ -15,6 +18,9 @@ const {
 function createOrdersRoutes({ authenticate }) {
   const router = Router();
 
+  router.get('/notifications', authenticate, listNotifications);
+  router.patch('/notifications/read-all', authenticate, markAllNotificationsRead);
+  router.patch('/notifications/:notificationId/read', authenticate, markNotificationRead);
   router.get('/orders', authenticate, listOrders);
   router.post('/orders', authenticate, createOrder);
   router.get('/orders/:orderId/reports', authenticate, listSupportReports);

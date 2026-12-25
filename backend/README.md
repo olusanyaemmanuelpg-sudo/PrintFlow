@@ -26,6 +26,15 @@
 3. Run `npm run db:migrate`.
 4. Start the API with `npm run dev`; production uses `npm start`.
 
+Migration `013_shop_discovery_seo_notifications.sql` adds owner-managed shop
+location and search metadata, plus persistent order-status notifications.
+Order status changes create notifications automatically. Authenticated clients
+can list them with `GET /api/v1/notifications`, mark one read with
+`PATCH /api/v1/notifications/:notificationId/read`, or mark all read with
+`PATCH /api/v1/notifications/read-all`. Shop owners update profile metadata and
+coordinates through `PATCH /api/v1/shops/:shopId/profile`; public shop responses
+include those fields for discovery and profile pages.
+
 Provision staff accounts through the operator-only
 `npm run db:provision-staff` command with `STAFF_FULL_NAME`, `STAFF_EMAIL`, and
 `STAFF_PASSWORD` set in the environment. The command creates a staff account

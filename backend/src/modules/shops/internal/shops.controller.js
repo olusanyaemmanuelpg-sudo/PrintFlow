@@ -88,6 +88,59 @@ async function updateShopAvailability(req, res, next) {
   }
 }
 
+async function updateShopProfile(req, res, next) {
+  const body = req.body || {};
+  const hasSeoTitle = Object.hasOwn(body, 'seo_title');
+  const hasSeoDescription = Object.hasOwn(body, 'seo_description');
+  const hasLatitude = Object.hasOwn(body, 'latitude');
+  const hasLongitude = Object.hasOwn(body, 'longitude');
+  const seoTitle = req.body?.seo_title;
+  const seoDescription = req.body?.seo_description;
+  const { latitude, longitude } = body;
+  const validText =
+    (!hasSeoTitle ||
+      seoTitle == null ||
+      (typeof seoTitle === 'string' && seoTitle.length <= 70)) &&
+    (!hasSeoDescription ||
+      seoDescription == null ||
+      (typeof seoDescription === 'string' && seoDescription.length <= 160));
+  const validCoordinates =
+    hasLatitude === hasLongitude &&
+    (!hasLatitude ||
+      (latitude == null && longitude == null) ||
+      (typeof latitude === 'number' &&
+        typeof longitude === 'number' &&
+        Number.isFinite(latitude) &&
+        Number.isFinite(longitude) &&
+        latitude >= -90 &&
+        latitude <= 90 &&
+        longitude >= -180 &&
+        longitude <= 180));
+  if ((!hasSeoTitle && !hasSeoDescription && !hasLatitude) || !validText || !validCoordinates) {
+    return res.status(400).json({
+      error: {
+        code: 'INVALID_SHOP_PROFILE',
+        message: 'SEO text or location coordinates are invalid.',
+      },
+    });
+  }
+  try {
+    const shop = await shopsService.updateShopProfile({
+      shopId: req.params.shopId,
+      hasSeoTitle,
+      seoTitle: seoTitle?.trim() || null,
+      hasSeoDescription,
+      seoDescription: seoDescription?.trim() || null,
+      hasLocation: hasLatitude,
+      latitude: latitude == null ? null : latitude,
+      longitude: longitude == null ? null : longitude,
+    });
+    return res.json({ shop });
+  } catch (error) {
+    return next(error);
+  }
+}
+
 async function listShopOrders(req, res, next) {
   try {
     const orders = await shopsService.listShopOrders(req.params.shopId);
@@ -171,5 +224,6 @@ module.exports = {
   listShops,
   transitionShopOrder,
   updateShopAvailability,
+  updateShopProfile,
   updateShopPrices,
 };

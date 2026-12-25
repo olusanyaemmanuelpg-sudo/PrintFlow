@@ -5,6 +5,8 @@ import { apiRequest } from '../api.js';
 export function Account({ user, roles, onSignOut }) {
   const [error, setError] = useState('');
   const [applicationStatuses, setApplicationStatuses] = useState({});
+  const [notifications, setNotifications] = useState([]);
+  const [notificationError, setNotificationError] = useState('');
   const [signingOut, setSigningOut] = useState(false);
 
   useEffect(() => {
@@ -34,6 +36,76 @@ export function Account({ user, roles, onSignOut }) {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    const refreshNotifications = async () => {
+      try {
+        const result = await apiRequest('/notifications');
+        if (!active) return;
+        setNotifications(result.notifications || []);
+        setNotificationError('');
+      } catch (requestError) {
+        if (!active) return;
+        setNotificationError(
+          requestError instanceof Error
+            ? requestError.message
+            : 'Could not load notifications.',
+        );
+      }
+    };
+    const initialLoad = window.setTimeout(refreshNotifications, 0);
+    const timer = window.setInterval(refreshNotifications, 30000);
+    return () => {
+      active = false;
+      window.clearTimeout(initialLoad);
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const markAllNotificationsRead = async () => {
+    setNotificationError('');
+    try {
+      await apiRequest('/notifications/read-all', { method: 'PATCH' });
+      setNotifications((current) =>
+        current.map((notification) => ({
+          ...notification,
+          read_at: notification.read_at || new Date().toISOString(),
+        })),
+      );
+    } catch (requestError) {
+      setNotificationError(
+        requestError instanceof Error
+          ? requestError.message
+          : 'Could not mark notifications as read.',
+      );
+    }
+  };
+
+  const openNotification = async (notification) => {
+    try {
+      if (!notification.read_at) {
+        await apiRequest(
+          `/notifications/${encodeURIComponent(notification.id)}/read`,
+          { method: 'PATCH' },
+        );
+        setNotifications((current) =>
+          current.map((item) =>
+            item.id === notification.id
+              ? { ...item, read_at: new Date().toISOString() }
+              : item,
+          ),
+        );
+      }
+      window.location.hash = `ticket?orderId=${encodeURIComponent(notification.order_id)}`;
+    } catch (requestError) {
+      setNotificationError(
+        requestError instanceof Error
+          ? requestError.message
+          : 'Could not open this notification.',
+      );
+    }
+  };
 
   const st = {
     none: 'Not applied',
@@ -124,6 +196,47 @@ export function Account({ user, roles, onSignOut }) {
               One account, several roles. You can order and ride with the same
               login.
             </p>
+            <section className="card role" aria-labelledby="account-notifications">
+              <div className="jh">
+                <h3 id="account-notifications">Order notifications</h3>
+                {notifications.some((notification) => !notification.read_at) && (
+                  <div className="row">
+                    <span className="pill">
+                      {notifications.filter((notification) => !notification.read_at).length} unread
+                    </span>
+                    <button
+                      type="button"
+                      className="btn ghost"
+                      onClick={markAllNotificationsRead}
+                    >
+                      Mark all read
+                    </button>
+                  </div>
+                )}
+              </div>
+              <p className="mute">Updates appear here when an order changes status.</p>
+              {notificationError && (
+                <p className="er" role="alert">{notificationError}</p>
+              )}
+              {!notificationError && !notifications.length && (
+                <p className="note">You’re all caught up.</p>
+              )}
+              <ul className="notification-list">
+                {notifications.map((notification) => (
+                  <li key={notification.id}>
+                    <button
+                      type="button"
+                      className={`notification-item${notification.read_at ? '' : ' unread'}`}
+                      onClick={() => openNotification(notification)}
+                    >
+                      <b>{notification.title}</b>
+                      <span>{notification.body}</span>
+                      <small>{new Date(notification.created_at).toLocaleString()}</small>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
             <div className="card role">
               <div className="jh">
                 <h3>Student</h3>

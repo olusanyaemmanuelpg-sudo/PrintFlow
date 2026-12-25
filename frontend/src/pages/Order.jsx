@@ -12,6 +12,18 @@ const DESTINATIONS = [
   'Off campus, Ile-Ife',
 ];
 
+function distanceKm(from, latitude, longitude) {
+  const radians = (degrees) => (degrees * Math.PI) / 180;
+  const lat1 = radians(from.latitude);
+  const lat2 = radians(Number(latitude));
+  const deltaLat = lat2 - lat1;
+  const deltaLon = radians(Number(longitude) - from.longitude);
+  const value =
+    Math.sin(deltaLat / 2) ** 2 +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(deltaLon / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(value), Math.sqrt(1 - value));
+}
+
 export function Order() {
   const [specs, setSpecs] = useState({
     print_type: 'colour',
@@ -35,6 +47,36 @@ export function Order() {
   const [quoteError, setQuoteError] = useState('');
   const [creatingOrder, setCreatingOrder] = useState(false);
   const [createdOrderId, setCreatedOrderId] = useState('');
+  const [studentLocation, setStudentLocation] = useState(null);
+  const [locationError, setLocationError] = useState('');
+  const [locating, setLocating] = useState(false);
+
+  const sortByNearby = () => {
+    setLocationError('');
+    if (!navigator.geolocation) {
+      setLocationError('Location services are not available in this browser.');
+      return;
+    }
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        setStudentLocation({
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+        });
+        setLocating(false);
+      },
+      (error) => {
+        setLocationError(
+          error.code === error.PERMISSION_DENIED
+            ? 'Allow location access to sort nearby shops.'
+            : 'Could not get your location. Check your device settings and try again.',
+        );
+        setLocating(false);
+      },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 },
+    );
+  };
 
   const updateSpecs = (update) => {
     setSpecs(update);
@@ -326,24 +368,68 @@ export function Order() {
 
               <div className="card">
                 <h3><span>3</span>Choose a shop</h3>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={sortByNearby}
+                  disabled={locating}
+                >
+                  {locating ? 'Finding your location…' : studentLocation ? 'Refresh nearby shops' : 'Find shops near me'}
+                </button>
+                <p className="note">
+                  Your location is used only on this device to sort shops and is not saved.
+                </p>
+                {studentLocation && (
+                  <p className="note" role="status">
+                    Nearby shops are sorted first by straight-line distance.
+                  </p>
+                )}
+                {locationError && <p className="er" role="alert">{locationError}</p>}
                 {shopsLoading && <p className="mute">Loading approved shops…</p>}
                 {shopsError && <p className="er" role="alert">{shopsError}</p>}
                 {!shopsLoading && !shopsError && !shops.length && (
                   <p className="mute">No approved online shops are available.</p>
                 )}
                 <div className="shops">
-                  {quotes.map(({ shop, quote }) => (
-                    <button
-                      type="button"
-                      key={quote.id}
-                      className={`shop${selectedQuote?.id === quote.id ? ' sel' : ''}`}
-                      onClick={() => setSelectedQuote(quote)}
-                    >
-                      <span><b>{shop.name}</b></span>
-                      <span className="pr">{NAIRA(Number(quote.total_kobo) / 100)}</span>
-                      <small>{shop.address || 'Address not listed'} · server quote expires {new Date(quote.expires_at).toLocaleTimeString()}</small>
-                    </button>
-                  ))}
+                  {quotes
+                    .slice()
+                    .sort((a, b) => {
+                      if (!studentLocation) return 0;
+                      const distance = (shop) =>
+                        shop.latitude == null || shop.longitude == null
+                          ? Infinity
+                          : distanceKm(
+                              studentLocation,
+                              shop.latitude,
+                              shop.longitude,
+                            );
+                      return distance(a.shop) - distance(b.shop);
+                    })
+                    .map(({ shop, quote }) => (
+                      <div className="shop-quote" key={quote.id}>
+                        <button
+                          type="button"
+                          className={`shop${selectedQuote?.id === quote.id ? ' sel' : ''}`}
+                          onClick={() => setSelectedQuote(quote)}
+                        >
+                          <span><b>{shop.name}</b></span>
+                          <span className="pr">{NAIRA(Number(quote.total_kobo) / 100)}</span>
+                          <small>
+                            {shop.address || 'Address not listed'}
+                            {studentLocation && shop.latitude != null && shop.longitude != null
+                              ? ` · ${distanceKm(studentLocation, shop.latitude, shop.longitude).toFixed(1)} km away`
+                              : ''}
+                            {' · server quote expires '}{new Date(quote.expires_at).toLocaleTimeString()}
+                          </small>
+                        </button>
+                        <a
+                          className="btn ghost"
+                          href={`#shop?id=${encodeURIComponent(shop.id)}`}
+                        >
+                          Shop details
+                        </a>
+                      </div>
+                    ))}
                 </div>
                 <button
                   className="btn ghost"

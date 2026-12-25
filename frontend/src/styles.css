@@ -289,6 +289,13 @@ nav a.on {
   padding: 14px;
   cursor: default;
 }
+.shop-quote {
+  display: grid;
+  gap: 6px;
+}
+.shop-quote > .btn {
+  justify-self: start;
+}
 button.shop {
   cursor: pointer;
 }
@@ -835,6 +842,41 @@ footer {
   border-radius: 8px;
   padding: 7px 8px;
   text-align: right;
+}
+.pi textarea {
+  min-width: 0;
+  width: 100%;
+  border: 1.5px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  color: var(--ink);
+  font: inherit;
+}
+.notification-list {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+}
+.notification-item {
+  display: grid;
+  width: 100%;
+  gap: 4px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--sf);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.notification-item.unread {
+  border-color: var(--btn);
+  background: var(--tint);
+}
+.notification-item small {
+  color: var(--mute);
 }
 .empty {
   padding: 14px;

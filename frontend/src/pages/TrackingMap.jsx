@@ -37,6 +37,7 @@ function destinationName(destination) {
 }
 
 export function TrackingMap({ location, destination }) {
+  const riderPoint = pointFromLocation(location);
   const mapElement = useRef(null);
   const mapInstance = useRef(null);
   const leafletLibrary = useRef(null);
@@ -55,7 +56,6 @@ export function TrackingMap({ location, destination }) {
   const [route, setRoute] = useState(null);
   const [leafletReady, setLeafletReady] = useState(false);
 
-  const riderPoint = pointFromLocation(location);
   const selectedDestination = destinationName(destination);
   const destinationPoint = DESTINATION_COORDINATES[selectedDestination] || null;
   const riderLatitude = riderPoint?.latitude;

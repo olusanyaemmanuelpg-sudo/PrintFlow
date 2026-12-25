@@ -111,6 +111,50 @@ test('exercises rider, shop, order, and upload endpoints and access checks', asy
     if (sql.includes('UPDATE shops SET availability_status')) {
       return { rows: [] };
     }
+    if (sql.includes('UPDATE shops') && sql.includes('seo_title')) {
+      return {
+        rows: [{
+          id: params[0],
+          seo_title: params[2],
+          seo_description: params[4],
+          latitude: params[6],
+          longitude: params[7],
+        }],
+      };
+    }
+    if (
+      sql.includes('COUNT(*)::integer AS count') &&
+      sql.includes('FROM user_notifications')
+    ) {
+      return { rows: [{ count: 1 }] };
+    }
+    if (sql.includes('FROM user_notifications') && sql.includes('ORDER BY created_at DESC')) {
+      return {
+        rows: [{
+          id: '00000000-0000-4000-8000-000000000022',
+          order_id: 'order-1',
+          title: 'Order PF-1 updated',
+          body: 'Your order is now Printing.',
+          created_at: new Date(),
+          read_at: null,
+        }],
+      };
+    }
+    if (sql.includes('UPDATE user_notifications') && sql.includes('RETURNING')) {
+      return {
+        rows: [{
+          id: params[0],
+          order_id: 'order-1',
+          title: 'Order PF-1 updated',
+          body: 'Your order is now Printing.',
+          created_at: new Date(),
+          read_at: new Date(),
+        }],
+      };
+    }
+    if (sql.includes('UPDATE user_notifications')) {
+      return { rows: [] };
+    }
     if (sql.includes('FROM orders') && sql.includes('WHERE shop_id = $1')) {
       return { rows: [{ id: 'order-1' }] };
     }
@@ -388,7 +432,54 @@ test('exercises rider, shop, order, and upload endpoints and access checks', asy
     });
   }
 
-  let response = await request('/rider/offers', { userId: riderId });
+  let response = await request('/shops/shop-1/profile', {
+    method: 'PATCH',
+    userId: shopOwnerId,
+    body: {
+      seo_title: 'Campus print shop',
+      seo_description: 'Fast printing near campus.',
+      latitude: 7.52,
+      longitude: 4.51,
+    },
+  });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).shop.seo_title, 'Campus print shop');
+  response = await request('/shops/shop-1/profile', {
+    method: 'PATCH',
+    userId: shopOwnerId,
+    body: { latitude: 91, longitude: 4.51 },
+  });
+  assert.equal(response.status, 400);
+  response = await request('/shops/shop-1/profile', {
+    method: 'PATCH',
+    userId: studentId,
+    body: { seo_title: 'Unauthorized' },
+  });
+  assert.equal(response.status, 403);
+
+  response = await request('/notifications', { userId: studentId });
+  assert.equal(response.status, 200);
+  const notificationResult = await response.json();
+  assert.equal(notificationResult.notifications.length, 1);
+  assert.equal(notificationResult.unread_count, 1);
+  response = await request(
+    '/notifications/00000000-0000-4000-8000-000000000022/read',
+    { method: 'PATCH', userId: studentId },
+  );
+  assert.equal(response.status, 200);
+  assert.ok((await response.json()).notification.read_at);
+  response = await request('/notifications/read-all', {
+    method: 'PATCH',
+    userId: studentId,
+  });
+  assert.equal(response.status, 204);
+  response = await request('/notifications/not-a-uuid/read', {
+    method: 'PATCH',
+    userId: studentId,
+  });
+  assert.equal(response.status, 400);
+
+  response = await request('/rider/offers', { userId: riderId });
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { offers: [{ id: 'offer-1' }] });
   response = await request('/rider/offers');
